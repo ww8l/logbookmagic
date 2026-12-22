@@ -9,7 +9,11 @@ authors.workspace = true
 [dependencies]
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite-bundled"] }
 uuid = { version = "1", features = ["v4", "v5"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tempfile = "3"
+
+[[bin]]
+name = "lossless-check"
+path = "src/bin/lossless_check.rs"

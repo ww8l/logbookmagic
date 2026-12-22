@@ -78,9 +78,10 @@ pub const COLUMNS: &[Column] = &[
     },
 ];
 
-/// ADIF fields that feed a column through conversion, so they never become
-/// extras.
-pub const CONVERTED_ADIF: &[&str] = &["QSO_DATE", "TIME_ON", "QSO_DATE_OFF", "TIME_OFF"];
+/// ADIF fields that feed a column through conversion. If a value can't be
+/// converted (a date that isn't a date), it is kept as an extra under its own
+/// name instead, so nothing is lost.
+pub const CONVERTED_ADIF: &[&str] = &["QSO_DATE", "TIME_ON", "QSO_DATE_OFF", "TIME_OFF", "FREQ"];
 
 /// The column with this key.
 pub fn column(key: &str) -> Option<&'static Column> {
@@ -115,7 +116,7 @@ pub fn field_key(key: &str) -> Option<FieldKey<'_>> {
         && !key
             .bytes()
             .any(|b| matches!(b, b'<' | b'>' | b':' | b',' | b'{' | b'}'));
-    if !is_adif_name || column_for_adif(key).is_some() || CONVERTED_ADIF.contains(&key) {
+    if !is_adif_name || (column_for_adif(key).is_some() && !CONVERTED_ADIF.contains(&key)) {
         return None;
     }
     Some(FieldKey::Extra(key))
@@ -133,7 +134,10 @@ mod tests {
             Some(FieldKey::Extra("APP_X_Y"))
         ));
         assert!(field_key("CALL").is_none(), "use the column key");
-        assert!(field_key("TIME_ON").is_none(), "converted into start_utc");
+        assert!(
+            matches!(field_key("TIME_ON"), Some(FieldKey::Extra(_))),
+            "kept as an extra only when it can't be converted"
+        );
         assert!(field_key("app_x").is_none(), "extras are upper case");
         assert!(field_key("A<B").is_none());
         assert!(field_key("").is_none());

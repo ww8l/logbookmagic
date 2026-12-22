@@ -20,11 +20,21 @@ pub const MIGRATIONS: &[Migration] = &[Migration {
     sql: V1,
 }];
 
+// Inside the database, QSOs and devices are referred to by small numbers
+// (`qso.n`, `device.n`) to keep the change history compact. Their real IDs
+// are `qso.id` and `device.id`; only those ever leave the database.
+//
+// Sources are stored as numbers: 0 = operator, 1 = import, 2 = lookup.
 const V1: &str = r#"
 -- Settings for this device's log: device ID and logical counter.
 CREATE TABLE meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE device (
+    n  INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE
 ) STRICT;
 
 CREATE TABLE session (
@@ -37,7 +47,8 @@ CREATE TABLE session (
 
 -- The current value of every field, worked out from the change table.
 CREATE TABLE qso (
-    id           TEXT PRIMARY KEY,
+    n            INTEGER PRIMARY KEY,
+    id           TEXT NOT NULL UNIQUE,
     station_call TEXT,
     operator     TEXT,
     call         TEXT,
@@ -68,11 +79,11 @@ CREATE INDEX qso_match ON qso (station_call, call, band);
 
 -- ADIF fields without their own column.
 CREATE TABLE qso_extra (
-    qso_id TEXT NOT NULL,
-    name   TEXT NOT NULL,                  -- ADIF field name, upper case
-    value  TEXT NOT NULL,
-    PRIMARY KEY (qso_id, name)
-) STRICT;
+    qso_n INTEGER NOT NULL,
+    name  TEXT NOT NULL,                   -- ADIF field name, upper case
+    value TEXT NOT NULL,
+    PRIMARY KEY (qso_n, name)
+) STRICT, WITHOUT ROWID;
 
 -- Every record exactly as received. Written once, never edited.
 CREATE TABLE qso_origin (
@@ -92,31 +103,32 @@ BEGIN SELECT RAISE(ABORT, 'qso_origin is write-once'); END;
 
 -- Which change supplied each field's current value.
 CREATE TABLE field_source (
-    qso_id    TEXT NOT NULL,
-    field     TEXT NOT NULL,
-    source    TEXT NOT NULL CHECK (source IN ('operator', 'import', 'lookup')),
-    device_id TEXT NOT NULL,
-    counter   INTEGER NOT NULL,
-    PRIMARY KEY (qso_id, field)
-) STRICT;
+    qso_n    INTEGER NOT NULL,
+    field    TEXT NOT NULL,
+    source   INTEGER NOT NULL CHECK (source IN (0, 1, 2)),
+    device_n INTEGER NOT NULL,
+    counter  INTEGER NOT NULL,
+    PRIMARY KEY (qso_n, field)
+) STRICT, WITHOUT ROWID;
 
 -- Every edit, kept forever. A NULL value clears the field.
 CREATE TABLE change (
-    device_id TEXT NOT NULL,
-    counter   INTEGER NOT NULL,
-    qso_id    TEXT NOT NULL,
-    field     TEXT NOT NULL,
-    value     TEXT,
-    source    TEXT NOT NULL CHECK (source IN ('operator', 'import', 'lookup')),
-    time_ms   INTEGER NOT NULL,            -- wall clock; recorded, never decides
-    PRIMARY KEY (device_id, counter)
-) STRICT;
-CREATE INDEX change_qso ON change (qso_id, field);
+    device_n INTEGER NOT NULL,
+    counter  INTEGER NOT NULL,
+    qso_n    INTEGER NOT NULL,
+    field    TEXT NOT NULL,
+    value    TEXT,
+    source   INTEGER NOT NULL CHECK (source IN (0, 1, 2)),
+    time_ms  INTEGER NOT NULL,             -- wall clock; recorded, never decides
+    PRIMARY KEY (device_n, counter)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX change_qso ON change (qso_n);
 
 CREATE TABLE qso_alias (
     old_id       TEXT PRIMARY KEY,
     surviving_id TEXT NOT NULL
 ) STRICT;
+CREATE INDEX qso_alias_surviving ON qso_alias (surviving_id);
 
 CREATE TABLE activation (
     id           TEXT PRIMARY KEY,
@@ -127,21 +139,22 @@ CREATE TABLE activation (
 ) STRICT;
 
 CREATE TABLE qso_activation (
-    qso_id        TEXT NOT NULL,
+    qso_n         INTEGER NOT NULL,
     activation_id TEXT NOT NULL,
-    PRIMARY KEY (qso_id, activation_id)
-) STRICT;
+    PRIMARY KEY (qso_n, activation_id)
+) STRICT, WITHOUT ROWID;
 
 CREATE TABLE upload (
-    qso_id     TEXT NOT NULL,
+    qso_n      INTEGER NOT NULL,
     service    TEXT NOT NULL
                CHECK (service IN ('lotw', 'qrz', 'clublog', 'eqsl', 'hrdlog', 'hamqth')),
     status     TEXT NOT NULL
                CHECK (status IN ('pending', 'sent', 'accepted', 'failed', 'held')),
     updated_at INTEGER NOT NULL,
     detail     TEXT,
-    PRIMARY KEY (qso_id, service)
-) STRICT;
+    PRIMARY KEY (qso_n, service)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX upload_status ON upload (status, service);
 
 CREATE TABLE import_batch (
     id              TEXT PRIMARY KEY,
@@ -160,6 +173,23 @@ CREATE TABLE call_cache (
     data       TEXT NOT NULL,
     fetched_at INTEGER NOT NULL
 ) STRICT;
+
+-- QSOs held for review: an imported record close to another QSO. Both are in
+-- the log; uploads for the new one are held until the review is resolved.
+CREATE TABLE review (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    qso_id            TEXT NOT NULL,       -- the record that was imported
+    other_id          TEXT NOT NULL,       -- the QSO it is close to
+    reason            TEXT NOT NULL,
+    seconds_apart     INTEGER,
+    batch_id          TEXT,
+    upload_on_resolve INTEGER NOT NULL CHECK (upload_on_resolve IN (0, 1)),
+    status            TEXT NOT NULL DEFAULT 'open'
+                      CHECK (status IN ('open', 'merged', 'kept')),
+    created_at        INTEGER NOT NULL,
+    resolved_at       INTEGER
+) STRICT;
+CREATE INDEX review_status ON review (status);
 "#;
 
 /// The newest schema version.

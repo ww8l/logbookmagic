@@ -14,17 +14,19 @@
 //! still beats any lookup, so a lookup can't fill it again.
 
 pub mod fields;
+mod ops;
 pub mod schema;
 
 use fields::{field_key, FieldKey, Kind};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{Row, SqliteConnection, SqlitePool};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use ops::{MatchRow, NewQso, Review, ReviewAction, Service, UploadStatus, SERVICES};
 pub use schema::MigrationReport;
 
 /// Where a value came from.
@@ -44,6 +46,24 @@ impl Source {
             Source::Operator => "operator",
             Source::Import => "import",
             Source::Lookup => "lookup",
+        }
+    }
+
+    /// The number stored in the database.
+    fn code(self) -> i64 {
+        match self {
+            Source::Operator => 0,
+            Source::Import => 1,
+            Source::Lookup => 2,
+        }
+    }
+
+    fn from_code(n: i64) -> Result<Source> {
+        match n {
+            0 => Ok(Source::Operator),
+            1 => Ok(Source::Import),
+            2 => Ok(Source::Lookup),
+            _ => Err(StoreError::Invalid(format!("unknown source code {n}"))),
         }
     }
 
@@ -148,6 +168,7 @@ pub struct FieldSource {
 pub struct Log {
     pool: SqlitePool,
     device_id: String,
+    device_n: i64,
     path: Option<PathBuf>,
     pub migration: MigrationReport,
 }
@@ -162,18 +183,7 @@ fn now_ms() -> i64 {
 impl Log {
     /// Opens (or creates) the log at `path` and brings its schema up to date.
     pub async fn open(path: &Path) -> Result<Log> {
-        let opts = SqliteConnectOptions::new()
-            .filename(path)
-            .create_if_missing(true)
-            .journal_mode(SqliteJournalMode::Wal)
-            // Never lose a logged QSO to a power cut.
-            .synchronous(SqliteSynchronous::Full)
-            .foreign_keys(true);
-        let pool = SqlitePoolOptions::new()
-            .max_connections(4)
-            .connect_with(opts)
-            .await?;
-        Self::init(pool, Some(path.to_path_buf()), schema::MIGRATIONS).await
+        Self::open_with_migrations(path, schema::MIGRATIONS).await
     }
 
     /// Opens a fresh log in memory, for tests and checks that must not touch
@@ -199,8 +209,14 @@ impl Log {
         let opts = SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(true)
-            .journal_mode(SqliteJournalMode::Wal);
-        let pool = SqlitePoolOptions::new().connect_with(opts).await?;
+            .journal_mode(SqliteJournalMode::Wal)
+            // Never lose a logged QSO to a power cut.
+            .synchronous(SqliteSynchronous::Full)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
+            .connect_with(opts)
+            .await?;
         Self::init(pool, Some(path.to_path_buf()), migrations).await
     }
 
@@ -220,10 +236,12 @@ impl Log {
                 id
             }
         };
+        let device_n = device_n(&mut conn, &device_id).await?;
         drop(conn);
         Ok(Log {
             pool,
             device_id,
+            device_n,
             path,
             migration,
         })
@@ -269,11 +287,7 @@ impl Log {
         source: Source,
     ) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM qso WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if exists.is_some() {
+        if qso_n(&mut tx, id).await?.is_some() {
             return Err(StoreError::Invalid(format!("QSO {id} already exists")));
         }
         self.local_change(&mut tx, id, "session_id", Some(session_id), source)
@@ -288,7 +302,7 @@ impl Log {
     /// Sets or clears one field by hand. The operator can change anything.
     pub async fn set_field(&self, qso_id: &str, field: &str, value: Option<&str>) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        self.require_qso(&mut tx, qso_id).await?;
+        require_qso(&mut tx, qso_id).await?;
         self.local_change(&mut tx, qso_id, field, value, Source::Operator)
             .await?;
         tx.commit().await?;
@@ -323,19 +337,25 @@ impl Log {
         source: Source,
     ) -> Result<Vec<String>> {
         let mut tx = self.pool.begin().await?;
-        self.require_qso(&mut tx, qso_id).await?;
+        let n = require_qso(&mut tx, qso_id).await?;
+        // One read for every field's source, then only the fills needed.
+        let current: HashMap<String, i64> =
+            sqlx::query("SELECT field, source FROM field_source WHERE qso_n = ?")
+                .bind(n)
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .map(|r| (r.get(0), r.get(1)))
+                .collect();
         let mut filled = Vec::new();
         for (k, v) in values {
             if v.is_empty() {
                 continue;
             }
-            let current = field_source_of(&mut tx, qso_id, k).await?;
-            let blank = match current {
+            let blank = match current.get(*k) {
                 None => true,
-                // A logged value or a deliberate clear: leave it.
-                Some(fs) if fs.source != Source::Lookup => false,
                 // A lookup value: an import replaces it, a newer lookup may too.
-                Some(_) => true,
+                Some(code) => Source::from_code(*code)? == Source::Lookup,
             };
             if blank {
                 self.local_change(&mut tx, qso_id, k, Some(v), source)
@@ -373,12 +393,15 @@ impl Log {
         read_qso(&mut conn, id).await
     }
 
-    /// IDs of all QSOs, oldest first; deleted ones only if asked.
+    /// IDs of all QSOs, oldest first; deleted ones only if asked. QSOs merged
+    /// into another are never listed.
     pub async fn qso_ids(&self, include_deleted: bool) -> Result<Vec<String>> {
         let sql = if include_deleted {
-            "SELECT id FROM qso ORDER BY start_utc, id"
+            "SELECT id FROM qso WHERE id NOT IN (SELECT old_id FROM qso_alias)
+             ORDER BY start_utc, id"
         } else {
-            "SELECT id FROM qso WHERE deleted = 0 ORDER BY start_utc, id"
+            "SELECT id FROM qso WHERE deleted = 0 AND id NOT IN (SELECT old_id FROM qso_alias)
+             ORDER BY start_utc, id"
         };
         Ok(sqlx::query_scalar(sql).fetch_all(&self.pool).await?)
     }
@@ -386,15 +409,17 @@ impl Log {
     /// Where a field's current value came from.
     pub async fn field_source(&self, qso_id: &str, field: &str) -> Result<Option<FieldSource>> {
         let mut conn = self.pool.acquire().await?;
-        field_source_of(&mut conn, qso_id, field).await
+        let Some(n) = qso_n(&mut conn, qso_id).await? else {
+            return Ok(None);
+        };
+        field_source_of(&mut conn, n, field).await
     }
 
-    /// Every change to a QSO, in the order they were made on each device.
+    /// Every change to a QSO, by counter.
     pub async fn history(&self, qso_id: &str) -> Result<Vec<Change>> {
-        let rows = sqlx::query(
-            "SELECT device_id, counter, qso_id, field, value, source, time_ms
-             FROM change WHERE qso_id = ? ORDER BY counter, device_id",
-        )
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "{CHANGE_SELECT} WHERE q.id = ? ORDER BY c.counter, d.id"
+        )))
         .bind(qso_id)
         .fetch_all(&self.pool)
         .await?;
@@ -403,10 +428,9 @@ impl Log {
 
     /// Every change in the log, for sync and tests.
     pub async fn all_changes(&self) -> Result<Vec<Change>> {
-        let rows = sqlx::query(
-            "SELECT device_id, counter, qso_id, field, value, source, time_ms
-             FROM change ORDER BY counter, device_id",
-        )
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "{CHANGE_SELECT} ORDER BY c.counter, d.id"
+        )))
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(change_from_row).collect()
@@ -436,24 +460,18 @@ impl Log {
         Ok(r.last_insert_rowid())
     }
 
-    /// The original records a QSO came from, oldest first.
+    /// The original records a QSO came from, including QSOs merged into it,
+    /// oldest first.
     pub async fn origins(&self, qso_id: &str) -> Result<Vec<Vec<u8>>> {
-        Ok(
-            sqlx::query_scalar("SELECT raw FROM qso_origin WHERE qso_id = ? ORDER BY id")
-                .bind(qso_id)
-                .fetch_all(&self.pool)
-                .await?,
+        Ok(sqlx::query_scalar(
+            "SELECT raw FROM qso_origin WHERE qso_id = ?
+               OR qso_id IN (SELECT old_id FROM qso_alias WHERE surviving_id = ?)
+             ORDER BY id",
         )
-    }
-
-    async fn require_qso(&self, conn: &mut SqliteConnection, id: &str) -> Result<()> {
-        let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM qso WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&mut *conn)
-            .await?;
-        exists
-            .map(|_| ())
-            .ok_or_else(|| StoreError::NotFound(format!("QSO {id}")))
+        .bind(qso_id)
+        .bind(qso_id)
+        .fetch_all(&self.pool)
+        .await?)
     }
 
     /// Records a change made on this device and applies it.
@@ -481,6 +499,9 @@ impl Log {
     }
 }
 
+const CHANGE_SELECT: &str = "SELECT d.id, c.counter, q.id, c.field, c.value, c.source, c.time_ms
+     FROM change c JOIN device d ON d.n = c.device_n JOIN qso q ON q.n = c.qso_n";
+
 /// Checks a field key and that integer fields hold integers.
 fn check_value(field: &str, value: Option<&str>) -> Result<()> {
     let key =
@@ -506,11 +527,14 @@ async fn meta_get(conn: &mut SqliteConnection, key: &str) -> Result<Option<Strin
 }
 
 async fn meta_set(conn: &mut SqliteConnection, key: &str, value: &str) -> Result<()> {
-    sqlx::query("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
-        .bind(key)
-        .bind(value)
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(
+        "INSERT INTO meta (key, value) VALUES (?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(key)
+    .bind(value)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
@@ -525,21 +549,48 @@ async fn next_counter(conn: &mut SqliteConnection) -> Result<i64> {
     Ok(next)
 }
 
+/// The local number for a device ID, adding it if new.
+async fn device_n(conn: &mut SqliteConnection, id: &str) -> Result<i64> {
+    sqlx::query("INSERT OR IGNORE INTO device (id) VALUES (?)")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(sqlx::query_scalar("SELECT n FROM device WHERE id = ?")
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?)
+}
+
+/// The local number for a QSO ID, if the QSO exists.
+async fn qso_n(conn: &mut SqliteConnection, id: &str) -> Result<Option<i64>> {
+    Ok(sqlx::query_scalar("SELECT n FROM qso WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?)
+}
+
+async fn require_qso(conn: &mut SqliteConnection, id: &str) -> Result<i64> {
+    qso_n(conn, id)
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("QSO {id}")))
+}
+
 async fn field_source_of(
     conn: &mut SqliteConnection,
-    qso_id: &str,
+    qso_n: i64,
     field: &str,
 ) -> Result<Option<FieldSource>> {
     let row = sqlx::query(
-        "SELECT source, device_id, counter FROM field_source WHERE qso_id = ? AND field = ?",
+        "SELECT f.source, d.id, f.counter FROM field_source f JOIN device d ON d.n = f.device_n
+         WHERE f.qso_n = ? AND f.field = ?",
     )
-    .bind(qso_id)
+    .bind(qso_n)
     .bind(field)
     .fetch_optional(&mut *conn)
     .await?;
     row.map(|r| {
         Ok(FieldSource {
-            source: r.get::<String, _>(0).parse()?,
+            source: Source::from_code(r.get(0))?,
             device_id: r.get(1),
             counter: r.get(2),
         })
@@ -554,9 +605,53 @@ fn change_from_row(r: &sqlx::sqlite::SqliteRow) -> Result<Change> {
         qso_id: r.get(2),
         field: r.get(3),
         value: r.get(4),
-        source: r.get::<String, _>(5).parse()?,
+        source: Source::from_code(r.get(5))?,
         time_ms: r.get(6),
     })
+}
+
+/// Writes a winning value into `qso` or `qso_extra`.
+async fn write_value(
+    conn: &mut SqliteConnection,
+    qso_n: i64,
+    key: FieldKey<'_>,
+    value: Option<&str>,
+) -> Result<()> {
+    match key {
+        FieldKey::Column(col) => {
+            // The column name comes from our own fixed list, never from input.
+            let sql = format!("UPDATE qso SET {} = ? WHERE n = ?", col.key);
+            let q = sqlx::query(sqlx::AssertSqlSafe(sql));
+            let q = match (col.kind, col.key, value) {
+                (_, "deleted", v) => q.bind(i64::from(v == Some("1"))),
+                (Kind::Integer, _, Some(v)) => q.bind(v.parse::<i64>().ok()),
+                (Kind::Integer, _, None) => q.bind(None::<i64>),
+                (Kind::Text, _, v) => q.bind(v.map(str::to_string)),
+            };
+            q.bind(qso_n).execute(&mut *conn).await?;
+        }
+        FieldKey::Extra(name) => match value {
+            Some(v) => {
+                sqlx::query(
+                    "INSERT INTO qso_extra (qso_n, name, value) VALUES (?, ?, ?)
+                     ON CONFLICT (qso_n, name) DO UPDATE SET value = excluded.value",
+                )
+                .bind(qso_n)
+                .bind(name)
+                .bind(v)
+                .execute(&mut *conn)
+                .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM qso_extra WHERE qso_n = ? AND name = ?")
+                    .bind(qso_n)
+                    .bind(name)
+                    .execute(&mut *conn)
+                    .await?;
+            }
+        },
+    }
+    Ok(())
 }
 
 /// Records a change and, if it wins, writes its value. Idempotent.
@@ -565,16 +660,23 @@ async fn apply_change(conn: &mut SqliteConnection, c: &Change) -> Result<bool> {
         .ok_or_else(|| StoreError::Invalid(format!("unknown field {:?}", c.field)))?;
     check_value(&c.field, c.value.as_deref())?;
 
+    let dev = device_n(conn, &c.device_id).await?;
+    sqlx::query("INSERT OR IGNORE INTO qso (id) VALUES (?)")
+        .bind(&c.qso_id)
+        .execute(&mut *conn)
+        .await?;
+    let qn = require_qso(conn, &c.qso_id).await?;
+
     let inserted = sqlx::query(
-        "INSERT OR IGNORE INTO change (device_id, counter, qso_id, field, value, source, time_ms)
+        "INSERT OR IGNORE INTO change (device_n, counter, qso_n, field, value, source, time_ms)
          VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(&c.device_id)
+    .bind(dev)
     .bind(c.counter)
-    .bind(&c.qso_id)
+    .bind(qn)
     .bind(&c.field)
     .bind(&c.value)
-    .bind(c.source.as_str())
+    .bind(c.source.code())
     .bind(c.time_ms)
     .execute(&mut *conn)
     .await?
@@ -592,76 +694,30 @@ async fn apply_change(conn: &mut SqliteConnection, c: &Change) -> Result<bool> {
         meta_set(conn, "counter", &c.counter.to_string()).await?;
     }
 
-    sqlx::query("INSERT OR IGNORE INTO qso (id) VALUES (?)")
-        .bind(&c.qso_id)
-        .execute(&mut *conn)
-        .await?;
-
-    if let Some(cur) = field_source_of(conn, &c.qso_id, &c.field).await? {
+    if let Some(cur) = field_source_of(conn, qn, &c.field).await? {
         let cur_rank = (cur.source.class(), cur.counter, cur.device_id.as_str());
         if c.rank() <= cur_rank {
             return Ok(false);
         }
     }
 
-    match key {
-        FieldKey::Column(col) => {
-            // The column name comes from our own fixed list, never from input.
-            let sql = format!("UPDATE qso SET {} = ? WHERE id = ?", col.key);
-            let q = sqlx::query(sqlx::AssertSqlSafe(sql));
-            let q = match (col.kind, col.key, c.value.as_deref()) {
-                (_, "deleted", v) => q.bind(i64::from(v == Some("1"))),
-                (Kind::Integer, _, Some(v)) => q.bind(v.parse::<i64>().ok()),
-                (Kind::Integer, _, None) => q.bind(None::<i64>),
-                (Kind::Text, _, v) => q.bind(v.map(str::to_string)),
-            };
-            q.bind(&c.qso_id).execute(&mut *conn).await?;
-        }
-        FieldKey::Extra(name) => match &c.value {
-            Some(v) => {
-                sqlx::query(
-                    "INSERT INTO qso_extra (qso_id, name, value) VALUES (?, ?, ?)
-                     ON CONFLICT (qso_id, name) DO UPDATE SET value = excluded.value",
-                )
-                .bind(&c.qso_id)
-                .bind(name)
-                .bind(v)
-                .execute(&mut *conn)
-                .await?;
-            }
-            None => {
-                sqlx::query("DELETE FROM qso_extra WHERE qso_id = ? AND name = ?")
-                    .bind(&c.qso_id)
-                    .bind(name)
-                    .execute(&mut *conn)
-                    .await?;
-            }
-        },
-    }
-
+    write_value(conn, qn, key, c.value.as_deref()).await?;
     sqlx::query(
-        "INSERT INTO field_source (qso_id, field, source, device_id, counter) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (qso_id, field) DO UPDATE SET
-           source = excluded.source, device_id = excluded.device_id, counter = excluded.counter",
+        "INSERT INTO field_source (qso_n, field, source, device_n, counter) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (qso_n, field) DO UPDATE SET
+           source = excluded.source, device_n = excluded.device_n, counter = excluded.counter",
     )
-    .bind(&c.qso_id)
+    .bind(qn)
     .bind(&c.field)
-    .bind(c.source.as_str())
-    .bind(&c.device_id)
+    .bind(c.source.code())
+    .bind(dev)
     .bind(c.counter)
     .execute(&mut *conn)
     .await?;
     Ok(true)
 }
 
-async fn read_qso(conn: &mut SqliteConnection, id: &str) -> Result<Option<Qso>> {
-    let Some(row) = sqlx::query("SELECT * FROM qso WHERE id = ?")
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await?
-    else {
-        return Ok(None);
-    };
+fn qso_from_row(row: &sqlx::sqlite::SqliteRow, extras: Vec<(String, String)>) -> Result<Qso> {
     let mut fields = BTreeMap::new();
     let mut deleted = false;
     for col in fields::COLUMNS {
@@ -679,16 +735,29 @@ async fn read_qso(conn: &mut SqliteConnection, id: &str) -> Result<Option<Qso>> 
             fields.insert(col.key.to_string(), v);
         }
     }
-    let extras = sqlx::query("SELECT name, value FROM qso_extra WHERE qso_id = ?")
-        .bind(id)
-        .fetch_all(&mut *conn)
-        .await?;
-    for r in extras {
-        fields.insert(r.get(0), r.get(1));
-    }
-    Ok(Some(Qso {
-        id: id.to_string(),
+    fields.extend(extras);
+    Ok(Qso {
+        id: row.try_get("id")?,
         fields,
         deleted,
-    }))
+    })
+}
+
+async fn read_qso(conn: &mut SqliteConnection, id: &str) -> Result<Option<Qso>> {
+    let Some(row) = sqlx::query("SELECT * FROM qso WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let n: i64 = row.try_get("n")?;
+    let extras = sqlx::query("SELECT name, value FROM qso_extra WHERE qso_n = ?")
+        .bind(n)
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect();
+    Ok(Some(qso_from_row(&row, extras)?))
 }

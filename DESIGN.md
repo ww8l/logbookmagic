@@ -85,6 +85,7 @@ Development is on the Mac. GitHub's build machines produce the Windows and Linux
 - A `change` row also records its source (`operator`, `import` or `lookup`). Clearing a field is a change with no value. A field the operator cleared counts as logged, so a lookup never fills it again; the operator can still type a value.
 - An imported duplicate fills a field only if it is blank or its value came from a lookup.
 - `qso_origin` is write-once: the database itself refuses updates and deletes.
+- Inside the database, QSOs and devices are referred to by small numbers to keep the change history compact; only their real IDs ever leave it.
 
 ## 5. ADIF
 
@@ -116,6 +117,8 @@ These normalizations are also allowed, and the report lists each one so they can
 - A frequency finer than 1 Hz is rounded to the nearest Hz.
 
 The original record is always kept untouched in `qso_origin`.
+
+The check compares the original file with the file that comes out after the second import. A field repeated within one record can only keep its first value in the log; the check reports the second as lost, since it is then only in the original record. Run it from the app (Export & check) or from the command line: `cargo run --release -p logbook-core --bin lossless-check -- file.adi`.
 
 **Reading details:**
 
@@ -158,6 +161,10 @@ Station call, worked call, band and mode must agree. USB, LSB and SSB count as t
 - The smaller ID survives and the other goes in `qso_alias`, so every device picks the same one.
 - Different park references are never merged automatically.
 - Two close records **inside one file** go to review, not automatic merge, because one program logged both on purpose.
+- A record held for review still goes into the log as its own QSO, so nothing is lost and importing the file again doesn't add it twice. It goes on the review list with uploads held. **Same contact** merges the two; **Two contacts** keeps both. Either way its uploads then become `pending` if the import allowed uploads, or stay `held` if not.
+- A record with the same ID as a QSO already in the log is that QSO. It only fills blanks. If its park differs, the log keeps its own and the import screen says so.
+- When two QSOs merge, the survivor keeps its own values and the other fills its blanks. For each service the survivor keeps the furthest-along upload status, and `held` beats `pending`, so a merge never starts an upload.
+- A merged QSO keeps both original records.
 
 ### Watched folders
 

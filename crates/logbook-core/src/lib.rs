@@ -5,6 +5,9 @@
 //! or any UI code.
 
 pub mod adif;
+pub mod export;
+pub mod import;
+pub mod lossless;
 pub mod store;
 
 /// The library version, shown in the app's About box.

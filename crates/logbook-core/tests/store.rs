@@ -283,7 +283,6 @@ async fn bad_fields_and_values_are_refused() {
     let (log, id) = log_with_qso().await;
     for (f, v) in [
         ("CALL", "K1ABC"),
-        ("TIME_ON", "1200"),
         ("nonsense", "x"),
         ("freq_hz", "14.074"),
         ("deleted", "yes"),
