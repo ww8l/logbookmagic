@@ -257,6 +257,11 @@ impl Log {
         self.path.as_deref()
     }
 
+    /// The connection pool, for other modules in this crate.
+    pub(crate) fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     pub async fn close(self) {
         self.pool.close().await;
     }

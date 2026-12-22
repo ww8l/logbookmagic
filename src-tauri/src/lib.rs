@@ -3,9 +3,10 @@
 
 use logbook_core::adif;
 use logbook_core::import::{self, ImportOptions};
+use logbook_core::logging::{Entry, Filter, Row};
 use logbook_core::store::{Log, Qso, ReviewAction, SERVICES};
 use logbook_core::{export, lossless};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -13,6 +14,8 @@ use tauri::Manager;
 
 struct AppState {
     log: Log,
+    /// The session for contacts typed while the app is open.
+    session_id: String,
 }
 
 type CmdResult<T> = Result<T, String>;
@@ -274,7 +277,265 @@ async fn lossless_check(path: String) -> CmdResult<CheckResult> {
     })
 }
 
+/// One table row: id, start, call, band, freq_hz, mode, submode, rst_sent,
+/// rst_rcvd, name, grid, state, country, park, comment. Sent as an array to
+/// keep a large log small on the way to the screen.
+type RowTuple = (
+    String,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+fn tuple(r: Row) -> RowTuple {
+    (
+        r.id,
+        r.start_utc,
+        r.call,
+        r.band,
+        r.freq_hz,
+        r.mode,
+        r.submode,
+        r.rst_sent,
+        r.rst_rcvd,
+        r.name,
+        r.grid,
+        r.state,
+        r.country,
+        r.park,
+        r.comment,
+    )
+}
+
+#[derive(Deserialize)]
+struct FilterArgs {
+    text: Option<String>,
+    band: Option<String>,
+    mode: Option<String>,
+    from_utc: Option<i64>,
+    to_utc: Option<i64>,
+}
+
+#[tauri::command]
+async fn query_log(
+    state: tauri::State<'_, AppState>,
+    filter: FilterArgs,
+) -> CmdResult<Vec<RowTuple>> {
+    let f = Filter {
+        text: filter.text,
+        band: filter.band,
+        mode: filter.mode,
+        from_utc: filter.from_utc,
+        to_utc: filter.to_utc,
+    };
+    Ok(state
+        .log
+        .query(&f)
+        .await
+        .map_err(err)?
+        .into_iter()
+        .map(tuple)
+        .collect())
+}
+
+#[tauri::command]
+async fn bands_and_modes(
+    state: tauri::State<'_, AppState>,
+) -> CmdResult<(Vec<String>, Vec<String>)> {
+    state.log.bands_and_modes().await.map_err(err)
+}
+
+#[derive(Serialize)]
+struct EarlierView {
+    total: usize,
+    recent: Vec<RowTuple>,
+}
+
+#[tauri::command]
+async fn earlier_contacts(
+    state: tauri::State<'_, AppState>,
+    call: String,
+) -> CmdResult<EarlierView> {
+    let e = state.log.earlier_contacts(&call, 12).await.map_err(err)?;
+    Ok(EarlierView {
+        total: e.total,
+        recent: e.recent.into_iter().map(tuple).collect(),
+    })
+}
+
+#[tauri::command]
+async fn get_setting(state: tauri::State<'_, AppState>, key: String) -> CmdResult<Option<String>> {
+    state.log.setting(&key).await.map_err(err)
+}
+
+#[tauri::command]
+async fn set_setting(
+    state: tauri::State<'_, AppState>,
+    key: String,
+    value: String,
+) -> CmdResult<()> {
+    state.log.set_setting(&key, &value).await.map_err(err)
+}
+
+#[derive(Deserialize)]
+struct EntryArgs {
+    station_call: String,
+    call: String,
+    start_utc: i64,
+    end_utc: Option<i64>,
+    band: Option<String>,
+    /// Frequency in MHz as typed. Converted with decimal arithmetic.
+    freq_mhz: Option<String>,
+    mode: String,
+    rst_sent: Option<String>,
+    rst_rcvd: Option<String>,
+    name: Option<String>,
+    grid: Option<String>,
+    comment: Option<String>,
+}
+
+fn freq_hz(mhz: Option<&str>) -> CmdResult<Option<u64>> {
+    match mhz.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(t) => adif::parse_freq_mhz(t)
+            .map(|f| Some(f.hz))
+            .ok_or_else(|| format!("{t} isn't a frequency in MHz")),
+    }
+}
+
+#[tauri::command]
+async fn log_qso(state: tauri::State<'_, AppState>, entry: EntryArgs) -> CmdResult<String> {
+    let e = Entry {
+        station_call: entry.station_call,
+        call: entry.call,
+        start_utc: entry.start_utc,
+        end_utc: entry.end_utc,
+        band: entry.band,
+        freq_hz: freq_hz(entry.freq_mhz.as_deref())?,
+        mode: entry.mode,
+        submode: None,
+        rst_sent: entry.rst_sent,
+        rst_rcvd: entry.rst_rcvd,
+        name: entry.name,
+        grid: entry.grid,
+        comment: entry.comment,
+        session_id: state.session_id.clone(),
+    };
+    state.log.log_entry(&e).await.map_err(err)
+}
+
+#[derive(Serialize)]
+struct HistoryItem {
+    field: String,
+    value: Option<String>,
+    source: &'static str,
+    time_ms: i64,
+    this_device: bool,
+}
+
+#[derive(Serialize)]
+struct QsoDetail {
+    id: String,
+    deleted: bool,
+    /// Field keys (columns such as `call`, extras such as `APP_X`) and values.
+    fields: BTreeMap<String, String>,
+    history: Vec<HistoryItem>,
+    /// Original records as received, as text.
+    origins: Vec<String>,
+}
+
+#[tauri::command]
+async fn qso_detail(state: tauri::State<'_, AppState>, id: String) -> CmdResult<QsoDetail> {
+    let log = &state.log;
+    let q = log
+        .get_qso(&id)
+        .await
+        .map_err(err)?
+        .ok_or_else(|| format!("No QSO {id}"))?;
+    let me = log.device_id().to_string();
+    let history = log
+        .history(&id)
+        .await
+        .map_err(err)?
+        .into_iter()
+        .map(|c| HistoryItem {
+            this_device: c.device_id == me,
+            field: c.field,
+            value: c.value,
+            source: c.source.as_str(),
+            time_ms: c.time_ms,
+        })
+        .collect();
+    let origins = log
+        .origins(&id)
+        .await
+        .map_err(err)?
+        .into_iter()
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .collect();
+    Ok(QsoDetail {
+        id: q.id,
+        deleted: q.deleted,
+        fields: q.fields,
+        history,
+        origins,
+    })
+}
+
+/// Sets or clears one field by hand. `freq_mhz` is accepted as a key and
+/// stored as `freq_hz`.
+#[tauri::command]
+async fn edit_field(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    key: String,
+    value: Option<String>,
+) -> CmdResult<()> {
+    let value = value
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let (key, value) = if key == "freq_mhz" {
+        (
+            "freq_hz".to_string(),
+            freq_hz(value.as_deref())?.map(|h| h.to_string()),
+        )
+    } else {
+        (key, value)
+    };
+    state
+        .log
+        .set_field(&id, &key, value.as_deref())
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn delete_qso(state: tauri::State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.log.delete_qso(&id).await.map_err(err)
+}
+
+#[tauri::command]
+async fn restore_qso(state: tauri::State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.log.restore_qso(&id).await.map_err(err)
+}
+
+/// The log file. `LOGBOOKMAGIC_DB` points the app at another file, for
+/// trying things without touching the real log.
 fn log_path(app: &tauri::AppHandle) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    if let Some(p) = std::env::var_os("LOGBOOKMAGIC_DB") {
+        return Ok(PathBuf::from(p));
+    }
     let dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&dir)?;
     Ok(dir.join("logbook.sqlite"))
@@ -286,8 +547,17 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let path = log_path(app.handle())?;
-            let log = tauri::async_runtime::block_on(Log::open(&path))?;
-            app.manage(AppState { log });
+            let (log, session_id) = tauri::async_runtime::block_on(async {
+                let log = Log::open(&path).await?;
+                let session = log
+                    .new_session(
+                        None,
+                        Some(&format!("Logbook Magic {}", logbook_core::version())),
+                    )
+                    .await?;
+                Ok::<_, logbook_core::store::StoreError>((log, session))
+            })?;
+            app.manage(AppState { log, session_id });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -298,6 +568,16 @@ pub fn run() {
             list_reviews,
             resolve_review,
             keep_all_reviews,
+            query_log,
+            bands_and_modes,
+            earlier_contacts,
+            get_setting,
+            set_setting,
+            log_qso,
+            qso_detail,
+            edit_field,
+            delete_qso,
+            restore_qso,
             export_log,
             lossless_check,
         ])

@@ -179,6 +179,14 @@ Station call, worked call, band and mode must agree. USB, LSB and SSB count as t
 
 RUMlogNG is made complete and fully uploaded by December 31, 2026. Its export has no station call in any record; every contact in it was made as WW8L, so the import uses WW8L for the whole file. Its export on January 1, 2027 is the baseline, imported with uploads **unchecked**. A second export later brings across contacts made in between.
 
+### Logging by hand
+
+- The entry line takes a call, Tab moves through the fields, Enter logs and Esc clears. Band, frequency and mode carry over to the next contact.
+- The start time is when the call is first typed, and the end time is when Enter is pressed. Typing a date or time logs the contact at that time instead.
+- Typed QSOs are `pending` for every service that is switched on.
+- As the call is typed, earlier contacts with that station show, including portable and prefixed forms of the call (`W1AW/P`, `VE3/W1AW`).
+- Edits, deletes and new QSOs can be undone with ⌘Z (in an empty field or outside the entry line) or the Undo link. Undo makes a new change; history keeps both.
+
 ## 7. Sync and merge
 
 1. Each device writes its own change files to the bucket and never touches another device's.

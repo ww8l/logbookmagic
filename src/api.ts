@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { RowTuple } from "./log/format";
 
 export interface LogSummary {
   qsos: number;
@@ -59,6 +60,50 @@ export interface CheckResult {
   report: string;
 }
 
+export interface Filter {
+  text: string | null;
+  band: string | null;
+  mode: string | null;
+  from_utc: number | null;
+  to_utc: number | null;
+}
+
+export interface Earlier {
+  total: number;
+  recent: RowTuple[];
+}
+
+export interface EntryArgs {
+  station_call: string;
+  call: string;
+  start_utc: number;
+  end_utc: number | null;
+  band: string | null;
+  freq_mhz: string | null;
+  mode: string;
+  rst_sent: string | null;
+  rst_rcvd: string | null;
+  name: string | null;
+  grid: string | null;
+  comment: string | null;
+}
+
+export interface HistoryItem {
+  field: string;
+  value: string | null;
+  source: "operator" | "import" | "lookup";
+  time_ms: number;
+  this_device: boolean;
+}
+
+export interface QsoDetail {
+  id: string;
+  deleted: boolean;
+  fields: Record<string, string>;
+  history: HistoryItem[];
+  origins: string[];
+}
+
 export const api = {
   coreVersion: () => invoke<string>("core_version"),
   logSummary: () => invoke<LogSummary>("log_summary"),
@@ -75,4 +120,15 @@ export const api = {
   keepAllReviews: () => invoke<number>("keep_all_reviews"),
   exportLog: (path: string) => invoke<number>("export_log", { path }),
   losslessCheck: (path: string) => invoke<CheckResult>("lossless_check", { path }),
+  queryLog: (filter: Filter) => invoke<RowTuple[]>("query_log", { filter }),
+  bandsAndModes: () => invoke<[string[], string[]]>("bands_and_modes"),
+  earlierContacts: (call: string) => invoke<Earlier>("earlier_contacts", { call }),
+  getSetting: (key: string) => invoke<string | null>("get_setting", { key }),
+  setSetting: (key: string, value: string) => invoke<void>("set_setting", { key, value }),
+  logQso: (entry: EntryArgs) => invoke<string>("log_qso", { entry }),
+  qsoDetail: (id: string) => invoke<QsoDetail>("qso_detail", { id }),
+  editField: (id: string, key: string, value: string | null) =>
+    invoke<void>("edit_field", { id, key, value }),
+  deleteQso: (id: string) => invoke<void>("delete_qso", { id }),
+  restoreQso: (id: string) => invoke<void>("restore_qso", { id }),
 };

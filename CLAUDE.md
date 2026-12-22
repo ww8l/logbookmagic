@@ -26,6 +26,7 @@ If the design is unclear or wrong, ask. If it changes, update `DESIGN.md` in the
 ```bash
 npm install                                  # once, after cloning
 npm run tauri dev                            # run the app
+LOGBOOKMAGIC_DB=/path/to/other.sqlite npm run tauri dev   # run on another log file
 npm run typecheck && npm test                # screens: types and tests
 cargo test --workspace                       # Rust tests
 cargo clippy --workspace --all-targets -- -D warnings

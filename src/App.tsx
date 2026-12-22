@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type LogSummary } from "./api";
 import { APP_NAME } from "./appInfo";
+import LogScreen from "./log/LogScreen";
 import ExportScreen from "./screens/ExportScreen";
 import ImportScreen from "./screens/ImportScreen";
 import ReviewScreen from "./screens/ReviewScreen";
@@ -50,18 +51,8 @@ export default function App() {
         </nav>
         <span className="ml-auto text-xs text-slate-400">{version && `v${version}`}</span>
       </header>
-      <main className="flex-1 overflow-auto p-4">
-        {tab === "log" && (
-          <div className="flex flex-col gap-1 text-sm">
-            <p className="text-lg font-semibold">
-              {summary ? `${summary.qsos.toLocaleString("en-US")} QSOs in the log` : "…"}
-            </p>
-            <p className="text-slate-500">
-              The log table and contact entry arrive in the next milestone.
-            </p>
-            {summary?.path && <p className="text-xs text-slate-400">Log file: {summary.path}</p>}
-          </div>
-        )}
+      <main className={`min-h-0 flex-1 p-3 ${tab === "log" ? "overflow-hidden" : "overflow-auto"}`}>
+        {tab === "log" && <LogScreen onChanged={refresh} />}
         {tab === "import" && <ImportScreen onImported={refresh} />}
         {tab === "review" && <ReviewScreen onChanged={refresh} />}
         {tab === "export" && <ExportScreen />}
