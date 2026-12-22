@@ -5,6 +5,7 @@
 //! or any UI code.
 
 pub mod adif;
+pub mod store;
 
 /// The library version, shown in the app's About box.
 pub fn version() -> &'static str {

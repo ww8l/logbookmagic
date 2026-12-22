@@ -7,5 +7,9 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite-bundled"] }
+uuid = { version = "1", features = ["v4", "v5"] }
 
 [dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tempfile = "3"

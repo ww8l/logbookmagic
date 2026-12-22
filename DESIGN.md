@@ -80,6 +80,11 @@ Development is on the Mac. GitHub's build machines produce the Windows and Linux
 - Frequency is an integer in Hz. Convert from ADIF MHz with decimal arithmetic, never floating point. Digits finer than 1 Hz are rounded to the nearest Hz, half away from zero.
 - Mode and submode follow ADIF. FT4 is `MFSK` with submode `FT4`; FT8 is mode `FT8`.
 - Schema changes go through numbered migrations, and the app copies the database before running one.
+- The schema version is SQLite's `user_version`. The copy sits beside the log as `<file>.before-v<N>.sqlite`.
+- Each device's log has a random device ID, made when the log is created. Its counter is a logical clock: each local change takes the next number, and a change seen from elsewhere moves the counter past its own.
+- A `change` row also records its source (`operator`, `import` or `lookup`). Clearing a field is a change with no value. A field the operator cleared counts as logged, so a lookup never fills it again; the operator can still type a value.
+- An imported duplicate fills a field only if it is blank or its value came from a lookup.
+- `qso_origin` is write-once: the database itself refuses updates and deletes.
 
 ## 5. ADIF
 
