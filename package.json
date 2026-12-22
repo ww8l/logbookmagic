@@ -1,0 +1,33 @@
+{
+  "name": "logbookmagic",
+  "private": true,
+  "version": "0.1.0",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc -b",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^20.19.43",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.5",
+    "vitest": "^4.1.12"
+  },
+  "dependencies": {
+    "@tanstack/react-virtual": "^3.15.4",
+    "@tauri-apps/api": "^2.13.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

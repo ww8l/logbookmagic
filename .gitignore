@@ -1,0 +1,40 @@
+# Build output
+/target/
+/dist/
+/node_modules/
+src-tauri/target/
+src-tauri/gen/
+
+# Never commit real logs or databases.
+# ADIF and database files are only allowed in fixtures/, which holds made-up data.
+*.adi
+*.adif
+*.ADI
+*.ADIF
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+!fixtures/**/*.adi
+!fixtures/**/*.adif
+!fixtures/**/*.ADI
+!fixtures/**/*.ADIF
+!fixtures/**/*.db
+!fixtures/**/*.sqlite
+
+# Secrets
+.env
+.env.*
+*.pem
+*.p12
+*.key
+
+# OS and editor clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+*.tsbuildinfo

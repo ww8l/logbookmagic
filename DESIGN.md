@@ -1,0 +1,275 @@
+# WW8L Logbook Magic: design
+
+One ham radio logger for everything except team contesting: daily contacts, POTA activations, CW, voice and FT8. It runs on Mac, Windows, Linux, iPad and Android, and every device feeds one master log.
+
+Owner: Tim Annable, WW8L. License: GPL-3.0-or-later. Date: 2026-12-21.
+
+Values marked *(starting value)* are proposals to tune during testing. Everything else is a decision.
+
+## 1. Scope
+
+It replaces RUMlogNG for daily logging and PoLo in the park. PartyHams Logger stays the tool for team contesting.
+
+It must:
+
+- Log with no internet, then merge every device into one master log.
+- Import ADIF files by hand and from watched folders.
+- Fill missing details from QRZ, without ever overwriting logged data.
+- Upload to LoTW, QRZ, Club Log, eQSL, HRDLog.net and HamQTH.
+- Run POTA activations in the main log and write the park files.
+- Keep cloud backups that survive a corrupted log.
+- Show statistics and maps across the whole log.
+- Control radios, send CW and voice messages, and drive one or more WSJT-X instances on one or more computers.
+
+It will not decode FT8 itself, and it will not handle multi-operator contests.
+
+## 2. Rules that never bend
+
+1. **Never lose data.** Every imported record is kept exactly as received, and unknown ADIF fields survive a round trip.
+2. **Never change a source file.** Imported and watched files are opened read-only.
+3. **Only fill blanks.** Lookups and merges never replace a logged or hand-typed value.
+4. **Never upload by surprise.** A QSO goes out only if its source allows uploads.
+5. **Works offline.** Logging never waits for a network.
+6. **Merging is order-independent.** The same changes in any order, applied any number of times, give the same log.
+7. **Transmit always stops.** Esc and a time limit release transmit in every mode.
+8. **Secrets stay out** of the repo, the log, exports and backups.
+
+## 3. Architecture
+
+| Part | Technology |
+| --- | --- |
+| App shell | Tauri 2 |
+| Screens | React, TypeScript, Tailwind CSS, `@tanstack/virtual` for long lists |
+| Core | A Rust library with no Tauri or UI dependency |
+| Storage | SQLite through sqlx, one file per device |
+| Sync | An S3-type bucket with versioning; no server |
+
+All log, ADIF, matching, merge and scoring rules live in the core library, so every platform runs the same tested code. The Tauri layer only passes calls through.
+
+```
+logbookmagic/
+  crates/logbook-core/    ADIF, model, storage, matching, merge
+  src-tauri/              commands, file watching, OS integration
+  src/                    React screens
+  fixtures/               synthetic ADIF test files only
+  docs/
+```
+
+One desktop, the **hub**, does all uploads and nightly snapshots. Every other device syncs to it through the bucket. The Mac is the assumed hub.
+
+Development is on the Mac. GitHub's build machines produce the Windows and Linux versions.
+
+## 4. Data model
+
+| Table | Holds |
+| --- | --- |
+| `qso` | ID, station call, operator, worked call, UTC start and end, frequency in Hz, band, mode, submode, reports, name, grid, state, county, country, zones, park, power, comment, session, deleted flag |
+| `qso_extra` | Any ADIF field without its own column: QSO ID, field name, value |
+| `qso_origin` | The ADIF record as received, its source file and import time. Written once, never edited |
+| `field_source` | Where each value came from: `operator`, `import` or `lookup` |
+| `change` | Every edit: QSO, field, new value, device ID, counter, time |
+| `qso_alias` | Old ID to surviving ID, for merged duplicates |
+| `session` | Device, radio, software, start time |
+| `activation`, `qso_activation` | Park, state, UTC date, station call. A QSO can belong to several |
+| `upload` | One row per QSO and service: pending, sent, accepted, failed, held |
+| `import_batch` | File, time, counts, and the upload choice |
+| `call_cache` | Lookup results and fetch date |
+
+- Every QSO has a session from day one, even before radio control exists.
+- Times are stored in UTC. Local time is display only.
+- Frequency is an integer in Hz. Convert from ADIF MHz with decimal arithmetic, never floating point.
+- Mode and submode follow ADIF. FT4 is `MFSK` with submode `FT4`; FT8 is mode `FT8`.
+- Schema changes go through numbered migrations, and the app copies the database before running one.
+
+## 5. ADIF
+
+Read and write `.adi`. Write a clean-room parser from the public ADIF specification.
+
+Cases the parser must handle, each with a test:
+
+- No header, or a header with no `<EOH>`.
+- Tags in any letter case, with or without a data-type letter: `<CALL:4>`, `<freq:6:N>`.
+- Lengths counted in bytes by some programs and characters by others, when the text isn't plain ASCII.
+- A wrong length. Recover at the next valid tag and report the record; never drop it silently.
+- `TIME_ON` with four or six digits.
+- Band without frequency, or frequency without band.
+- Mode written as a submode, such as `FT4` or `USB` in `MODE`.
+- Application-defined and user-defined fields.
+- Windows, Mac and mixed line endings, a byte-order mark, and an unfinished last record.
+- Files with 100,000 or more QSOs.
+
+**Export** writes every known field and every extra field. It adds the app's own ID as `APP_LOGBOOKMAGIC_ID`, so a file that comes back is recognized.
+
+**Lossless test:** import, export, import into an empty log, and compare. No QSO or field may be missing. Differences allowed: field order, letter case of tags, and formatting of equal numbers.
+
+## 6. Import
+
+### Upload choice
+
+Every ADIF import screen has an **Upload to external services** checkbox. It starts unchecked.
+
+- **Checked:** new QSOs become `pending` for each service that is switched on, except where the file marks them as already sent.
+- **Unchecked:** new QSOs become `held` for every service. They are never uploaded automatically, even after an edit. The operator can select some and upload them later.
+- The screen shows how many QSOs are new, duplicates or need review, and how many would go to each service, before anything is saved.
+- Watched folders have no import screen, so each folder has its own setting.
+- QRZ lookups run either way. The checkbox controls uploads only.
+
+If records have no station call, ask once for the file and suggest WW8L.
+
+### IDs
+
+A record carrying `APP_LOGBOOKMAGIC_ID` keeps it. Otherwise the ID is a version 5 UUID made from the station call, worked call, start time, band, mode and submode after normalizing them. The same record imported on two devices gets the same ID.
+
+### Duplicate matching
+
+Station call, worked call, band and mode must agree. USB, LSB and SSB count as the same mode. Then:
+
+| Start times differ by *(starting values)* | Action |
+| --- | --- |
+| 2 minutes or less | Merge automatically |
+| Over 2 and up to 30 minutes | Hold for review |
+| More than 30 minutes | Separate contacts |
+
+- Merging fills blanks only. Conflicting values stay in the origin record and are shown in the history.
+- The smaller ID survives and the other goes in `qso_alias`, so every device picks the same one.
+- Different park references are never merged automatically.
+- Two close records **inside one file** go to review, not automatic merge, because one program logged both on purpose.
+
+### Watched folders
+
+- Detect new and growing files. WSJT-X keeps adding to `wsjtx_log.adi`.
+- Import a record only when its `<EOR>` is present.
+- Remember the position in each file, and start again from the top if the file shrinks or is replaced. IDs make a re-read harmless.
+- Never edit, move or delete the file.
+
+### Starting from RUMlogNG
+
+RUMlogNG is made complete and fully uploaded by December 31, 2026. Its export on January 1, 2027 is the baseline, imported with uploads **unchecked**. A second export later brings across contacts made in between.
+
+## 7. Sync and merge
+
+1. Each device writes its own change files to the bucket and never touches another device's.
+2. Every change has a device ID and a logical counter. Clock time is recorded but never decides a conflict.
+3. Merging is per field. The higher counter wins, and device ID breaks a tie.
+4. `operator` and `import` values always beat `lookup` values, whatever the counter.
+5. Deleting sets a flag that syncs like any other change, and can be undone.
+6. Losing values stay in the change history.
+
+Main test: random edits on three simulated devices, synced in random order with repeats, always end in identical logs.
+
+Record changes in this form from step 1A, although syncing arrives in 1C.
+
+## 8. Lookups
+
+- QRZ fills name, grid, state, county, country and zones where they are blank.
+- Results are cached, and QSOs queue when offline.
+- For park-to-park contacts and calls signed /P or /M, leave grid, state and county blank unless the other station sent them or their park supplies them. QRZ gives the home address.
+
+## 9. Uploads
+
+Each service is a plug-in with four jobs: check the login, send, report the result, fetch confirmations. One failing never holds up another. Each can be switched on or off by station call.
+
+| Service | Method | Must handle |
+| --- | --- | --- |
+| LoTW | Run TQSL on the hub | Station location comes from TQSL, so group QSOs by location. Resend only changed QSOs |
+| QRZ | Web API, one QSO per insert | Subscription, API key, identifiable user agent. Never use replace automatically; it can overwrite confirmed QSOs |
+| Club Log | `realtime.php` for live QSOs, `putlogs.php` for batches | App key. Stop at once on a 403. Never publish the key |
+| eQSL | ADIF upload | Confirm details from eQSL's own documentation |
+| HRDLog.net | Web request, one QSO at a time | Upload code. Bulk loading may need its website |
+| HamQTH | Free web API | Login. Supports add, change and delete |
+| POTA | Write the file; the operator uploads it at pota.app | No documented upload API |
+
+- New QSOs wait 15 minutes before upload *(starting value)*, to allow corrections.
+- Keys and passwords go in the operating system's secure storage.
+
+## 10. POTA
+
+An activation is a mode of the main log. Start one, enter one or more parks, and QSOs are tagged until it ends.
+
+- The park list is stored on the device.
+- Show the count toward 10 QSOs, resetting at 00:00 UTC.
+- Write one file per park per UTC day: `WW8L@US-1234-20261221.adi`.
+- A two-fer QSO is stored once and exported to both files.
+- Exports use `MY_SIG`, `MY_SIG_INFO`, `SIG` and `SIG_INFO`. Ask for the state when a park crosses state lines.
+- A QSO imported during an activation gets the park tag from its time and station call.
+
+## 11. Radio control and keying
+
+**Radio profiles** hold the radio, control connection, audio devices, CW method, voice method and WSJT-X name.
+
+| | CW | Voice |
+| --- | --- | --- |
+| Message | Text with fill-ins: my call, their call, report, name, park | One recording per key |
+| Sent by | The radio's own keyer, by control command | Playing into the radio while holding transmit |
+| Fallback | An external keyer such as a WinKeyer | The radio's own voice memories |
+
+- F-keys follow the radio's mode. Daily, POTA and hunting have separate message sets.
+- Repeat CQ has an adjustable gap and stops when a call is typed.
+- Enter sends the next message, as in N1MM. It can be turned off.
+- Esc stops everything. A time limit releases transmit if anything hangs.
+- Only one user per radio: keying is locked while WSJT-X has it.
+- Every radio needs testing. Not all accept typed CW over the control cable.
+
+## 12. FT8
+
+WSJT-X is the modem and Logbook Magic makes the decisions, over WSJT-X's UDP link. Protocol reference: `Network/NetworkMessage.hpp` in the WSJT-X source.
+
+Checked in the September 2026 source, not yet on a running copy:
+
+- **Available:** decodes, status, logged QSOs, reply to a decode, halt transmit, switch configuration, change mode, set free text.
+- **Not available:** set frequency, turn on transmit, start CQ, choose the time slot.
+- Reply turns on transmit only if "Double-click on call sets Tx enable" is checked.
+- "Accept UDP requests" must be on.
+
+So the app tunes the radio itself, and a **small WSJT-X patch** adds three commands: start CQ, set the CQ message, and choose the even or odd slot. Every computer that calls CQ needs the same patched build.
+
+**Answering rules** apply to every radio: who to answer, who to skip, which first, when to give up. Two radios never call the same station at once. Each rule can answer or only alert, and a practice mode never transmits.
+
+**Operating plans** come later: keep calling CQ, change the CQ after a contact, alternate calling and answering, and switch slots. All radios switch slots together.
+
+**Several computers:**
+
+- Each WSJT-X points its UDP server at the main computer and has a unique rig name across all machines.
+- A helper runs on each other computer. It is this app in a background mode, and it launches WSJT-X, tunes the radio and holds logged QSOs until the main program confirms them.
+- If the helper loses the main program for 30 seconds *(starting value)*, it halts transmit.
+- Local network or VPN only. The messages have no password.
+
+A control operator stays present. Review the FCC automatic control rules before building any automatic CQ.
+
+## 13. Backup
+
+- Nightly from the hub: a database snapshot and a full ADIF export.
+- Run SQLite's integrity check and reopen the ADIF to compare counts before uploading.
+- Keep 30 daily, 12 monthly and every yearly copy *(starting values)*.
+- Use a key that can add but not delete, in a bucket with versioning.
+- Warn and keep old copies if the QSO count falls by more than 1% overnight *(starting value)*.
+- Restore builds a new log beside the current one.
+
+## 14. Steps
+
+| Step | Ships | Done when |
+| --- | --- | --- |
+| 1A | Log core: Mac and Windows app, manual entry, ADIF import and export, watched folder, duplicate matching | The full RUMlogNG log passes the lossless test, and a second import adds zero QSOs |
+| 1B | Lookups, uploads, confirmations | A week of real contacts reaches all six services with no duplicates |
+| 1C | Sync, snapshots, iPad and Android apps | Three devices edited offline end up identical, and a snapshot restores cleanly |
+| 1D | POTA, statistics and maps | A real activation, logged offline on a tablet, is accepted by pota.app |
+| 2A | Radio control, CW and voice keying | CW and voice contacts work from the F-keys on two different radios, and Esc always stops transmitting |
+| 2B | WSJT-X control, answering rules, CQ patch, several radios, then several computers | Radios on two computers run together, every QSO lands once, and unplugging the network stops the remote one |
+| Later | DX cluster, bandmap, spotting | Set when phase 2 closes |
+
+RUMlogNG stays the official log until 1C passes.
+
+## 15. Still open
+
+- QRZ subscription level (needed for 1B).
+- Which computer is the hub; the Mac is assumed (1B).
+- Club Log app key, requested from its helpdesk (1B).
+- Storage provider (1C).
+- Paid Apple developer account; without it an iPad build stops opening after 7 days (1C).
+- Which WSJT-X version gets the patch (2B).
+
+## 16. Related projects
+
+- **PartyHams Logger** (Python, GPL-3.0-or-later): port ideas for statistics, POTA spots, IC-7610 control, keying and WSJT-X decoding. Its sync replaces whole records; this one merges by field.
+- **ADIF Editor** (Swift): same fill-blanks rule, park stamping and file naming.
+- **CodePlug Magic** (Tauri 2, React, Rust, SQLite): same tools, a good reference for project setup.
