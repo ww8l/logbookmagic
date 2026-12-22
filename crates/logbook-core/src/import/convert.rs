@@ -65,6 +65,10 @@ pub struct Converted {
     pub problems: Vec<String>,
     /// Services the record says it was already sent to.
     pub already_sent: Vec<Service>,
+    /// 0 for a record's first appearance in a file. A later record in the
+    /// same file with the same ID but different details is kept as its own
+    /// QSO: it gets 1, 2, … and an ID of its own.
+    pub repeat: usize,
 }
 
 impl Converted {
@@ -97,7 +101,7 @@ impl Converted {
     /// start time (with seconds), band, mode and submode.
     pub fn derived_id(&self) -> String {
         let start = self.start_utc.map(format_start).unwrap_or_default();
-        let name = format!(
+        let mut name = format!(
             "{}|{}|{}|{}|{}|{}",
             self.station_call
                 .as_deref()
@@ -110,12 +114,27 @@ impl Converted {
             self.mode.as_deref().unwrap_or("").to_uppercase(),
             self.submode.as_deref().unwrap_or("").to_uppercase(),
         );
+        if self.repeat > 0 {
+            name.push_str(&format!("|#{}", self.repeat));
+        }
         uuid::Uuid::new_v5(&ID_NAMESPACE, name.as_bytes()).to_string()
     }
 
     /// The record's ID: its own `APP_LOGBOOKMAGIC_ID`, or the derived one.
+    /// A repeat within one file always uses the derived ID, so it can't
+    /// collide with the record it repeats.
     pub fn id(&self) -> String {
-        self.app_id.clone().unwrap_or_else(|| self.derived_id())
+        match &self.app_id {
+            Some(id) if self.repeat == 0 => id.clone(),
+            _ => self.derived_id(),
+        }
+    }
+
+    /// True if both records give some field different values.
+    pub fn conflicts_with(&self, other: &Converted) -> bool {
+        self.values
+            .iter()
+            .any(|(k, v)| other.get(k).is_some_and(|o| o != v))
     }
 }
 

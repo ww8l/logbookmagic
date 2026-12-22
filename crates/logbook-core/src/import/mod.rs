@@ -157,7 +157,9 @@ pub async fn plan(log: &Log, file: &AdifFile, opts: &ImportOptions) -> Result<Pl
         }
     }
     let mut in_file: HashMap<MatchKey, Vec<Near>> = HashMap::new();
-    let mut in_file_ids: HashMap<String, String> = HashMap::new();
+    // Earlier records in this file, by the ID they would have on their own:
+    // positions in `p.items` of those that weren't duplicates.
+    let mut seen: HashMap<String, Vec<usize>> = HashMap::new();
 
     let mut p = Plan {
         records: file.records.len(),
@@ -189,6 +191,26 @@ pub async fn plan(log: &Log, file: &AdifFile, opts: &ImportOptions) -> Result<Pl
                 _ => p.missing_station_call += 1,
             }
         }
+        let base_id = c.id();
+
+        // The same ID earlier in this file. If this record agrees with one of
+        // those (it may add fields), it is that QSO. If it disagrees with all
+        // of them, one program logged it twice on purpose, or the details
+        // differ: keep it as its own QSO, for review.
+        let mut same_in_file: Option<String> = None;
+        let mut repeat_of: Option<String> = None;
+        if let Some(earlier) = seen.get(&base_id) {
+            match earlier
+                .iter()
+                .find(|&&i| !c.conflicts_with(&p.items[i].converted))
+            {
+                Some(&i) => same_in_file = Some(p.items[i].id.clone()),
+                None => {
+                    c.repeat = earlier.len();
+                    repeat_of = Some(p.items[earlier[0]].id.clone());
+                }
+            }
+        }
         let id = c.id();
         let survivor = aliases.get(&id).cloned().unwrap_or_else(|| id.clone());
         let mk = mode_key(c.mode.as_deref(), c.submode.as_deref());
@@ -199,10 +221,18 @@ pub async fn plan(log: &Log, file: &AdifFile, opts: &ImportOptions) -> Result<Pl
             &mk,
         );
 
-        let action = if known.contains(&id) {
+        let agrees_with_earlier = same_in_file.is_some();
+        let action = if let Some(first) = same_in_file {
+            Action::Duplicate { of: first }
+        } else if known.contains(&id) {
             Action::Duplicate { of: survivor }
-        } else if let Some(first) = in_file_ids.get(&id) {
-            Action::Duplicate { of: first.clone() }
+        } else if let Some(first) = repeat_of {
+            Action::Review {
+                with: first,
+                seconds: 0,
+                reason: "Same time as another record in the same file, with different details"
+                    .into(),
+            }
         } else if let (Some(k), Some(start)) = (&key, c.start_utc) {
             let here = nearest(in_file.get(k), start).filter(|(_, d)| *d <= REVIEW_SECS);
             let there = nearest(existing.get(k), start).filter(|(_, d)| *d <= REVIEW_SECS);
@@ -256,8 +286,11 @@ pub async fn plan(log: &Log, file: &AdifFile, opts: &ImportOptions) -> Result<Pl
         }
 
         // Remember this record for the rest of the file.
+        // Later repeats compare against every distinct version of this QSO.
+        if !agrees_with_earlier {
+            seen.entry(base_id.clone()).or_default().push(p.items.len());
+        }
         if !matches!(action, Action::Duplicate { .. }) {
-            in_file_ids.insert(id.clone(), id.clone());
             if let Some(pk) = &c.park {
                 parks.insert(id.clone(), pk.clone());
             }

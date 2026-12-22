@@ -192,7 +192,13 @@ pub async fn check(bytes: &[u8]) -> Result<LosslessReport> {
         let n = item.index + 1;
         let orig = &original.records[item.index];
         let call = orig.get("CALL").map(str::to_string);
-        let survivor = log1.resolve_id(&item.id).await?;
+        // A duplicate belongs to the QSO it duplicates, which may be a later
+        // version of the same contact rather than the first.
+        let target = match &item.action {
+            import::Action::Duplicate { of } => of,
+            _ => &item.id,
+        };
+        let survivor = log1.resolve_id(target).await?;
         let Some(&bi) = by_id.get(&survivor) else {
             report.missing_records.push((n, call));
             continue;

@@ -481,3 +481,78 @@ async fn deleted_qsos_are_not_exported_and_not_revived() {
     assert_eq!(r.added, 0);
     assert_eq!(log.qso_count().await.unwrap(), 0);
 }
+
+// --- The same QSO twice in one file, with different details ---------------------
+
+#[tokio::test]
+async fn a_repeat_with_different_details_is_kept_for_review() {
+    let log = Log::open_in_memory().await.unwrap();
+    let a = rec("K9ZZZ", "120000", "20m", "CW", "<RST_RCVD:3>599 ");
+    let b = rec("K9ZZZ", "120000", "20m", "CW", "<RST_RCVD:2>1D ");
+    let text = format!("x<EOH>\n{a}{b}");
+    let r = import::import(&log, text.as_bytes(), &opts(false))
+        .await
+        .unwrap();
+    assert_eq!((r.added, r.reviews, r.duplicates), (2, 1, 0));
+    let rsts: Vec<_> = {
+        let mut v = Vec::new();
+        for id in log.qso_ids(false).await.unwrap() {
+            let q = log.get_qso(&id).await.unwrap().unwrap();
+            v.push(q.get("rst_rcvd").unwrap().to_string());
+        }
+        v.sort();
+        v
+    };
+    assert_eq!(rsts, ["1D", "599"], "both values kept");
+
+    // Importing again adds nothing.
+    let again = import::import(&log, text.as_bytes(), &opts(false))
+        .await
+        .unwrap();
+    assert_eq!((again.added, again.duplicates), (0, 2));
+
+    // And nothing is lost.
+    let check = lossless::check(text.as_bytes()).await.unwrap();
+    assert!(check.passed(), "{}", check.to_text());
+}
+
+#[tokio::test]
+async fn a_repeat_that_only_adds_fields_is_the_same_qso() {
+    let log = Log::open_in_memory().await.unwrap();
+    let a = rec("K9ZZZ", "120000", "20m", "CW", "<NAME:3>Bob ");
+    let b = rec("K9ZZZ", "120000", "20m", "CW", "<NAME:3>Bob <QTH:6>Peoria ");
+    let text = format!("x<EOH>\n{a}{b}{a}");
+    let r = import::import(&log, text.as_bytes(), &opts(false))
+        .await
+        .unwrap();
+    assert_eq!((r.added, r.duplicates, r.reviews), (1, 2, 0));
+    let id = &log.qso_ids(false).await.unwrap()[0];
+    let q = log.get_qso(id).await.unwrap().unwrap();
+    assert_eq!(q.get("QTH"), Some("Peoria"));
+    assert!(lossless::check(text.as_bytes()).await.unwrap().passed());
+}
+
+#[tokio::test]
+async fn three_versions_of_one_qso_are_all_kept() {
+    let log = Log::open_in_memory().await.unwrap();
+    let v = |rst: &str| {
+        rec(
+            "K9ZZZ",
+            "120000",
+            "20m",
+            "CW",
+            &format!("<RST_RCVD:{}>{rst} ", rst.len()),
+        )
+    };
+    let text = format!("x<EOH>\n{}{}{}{}", v("599"), v("1D"), v("2F"), v("1D"));
+    let r = import::import(&log, text.as_bytes(), &opts(false))
+        .await
+        .unwrap();
+    assert_eq!((r.added, r.duplicates), (3, 1));
+    let again = import::import(&log, text.as_bytes(), &opts(false))
+        .await
+        .unwrap();
+    assert_eq!(again.added, 0);
+    let c = lossless::check(text.as_bytes()).await.unwrap();
+    assert!(c.passed(), "{}", c.to_text());
+}

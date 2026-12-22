@@ -162,6 +162,7 @@ Station call, worked call, band and mode must agree. USB, LSB and SSB count as t
 - Different park references are never merged automatically.
 - Two close records **inside one file** go to review, not automatic merge, because one program logged both on purpose.
 - A record held for review still goes into the log as its own QSO, so nothing is lost and importing the file again doesn't add it twice. It goes on the review list with uploads held. **Same contact** merges the two; **Two contacts** keeps both. Either way its uploads then become `pending` if the import allowed uploads, or stay `held` if not.
+- A later record **in the same file** with the same ID as an earlier one is the same QSO if it agrees with it (it may add fields). If it gives any field a different value, it is kept as its own QSO, with an ID made the same way plus its repeat number, and goes to review. Importing the file again matches each version to its own QSO.
 - A record with the same ID as a QSO already in the log is that QSO. It only fills blanks. If its park differs, the log keeps its own and the import screen says so.
 - When two QSOs merge, the survivor keeps its own values and the other fills its blanks. For each service the survivor keeps the furthest-along upload status, and `held` beats `pending`, so a merge never starts an upload.
 - A merged QSO keeps both original records.
