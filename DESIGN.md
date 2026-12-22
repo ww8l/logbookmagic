@@ -75,9 +75,9 @@ Development is on the Mac. GitHub's build machines produce the Windows and Linux
 | `import_batch` | File, time, counts, and the upload choice |
 | `call_cache` | Lookup results and fetch date |
 
-- Every QSO has a session from day one, even before radio control exists.
+- Every QSO has a session from day one, even before radio control exists. Each import (a file, or a batch from a watched folder) gets its own session: the software is the file's `PROGRAMID` and the start time is the import time.
 - Times are stored in UTC. Local time is display only.
-- Frequency is an integer in Hz. Convert from ADIF MHz with decimal arithmetic, never floating point.
+- Frequency is an integer in Hz. Convert from ADIF MHz with decimal arithmetic, never floating point. Digits finer than 1 Hz are rounded to the nearest Hz, half away from zero.
 - Mode and submode follow ADIF. FT4 is `MFSK` with submode `FT4`; FT8 is mode `FT8`.
 - Schema changes go through numbered migrations, and the app copies the database before running one.
 
@@ -102,6 +102,22 @@ Cases the parser must handle, each with a test:
 
 **Lossless test:** import, export, import into an empty log, and compare. No QSO or field may be missing. Differences allowed: field order, letter case of tags, and formatting of equal numbers.
 
+These normalizations are also allowed, and the report lists each one so they can be seen:
+
+- A submode written in `MODE` moves to `SUBMODE` under its ADIF mode: `FT4` becomes `MFSK` / `FT4`, `USB` becomes `SSB` / `USB`.
+- Band and mode enumerations are written in ADIF's own letter case, such as `20m` for `20M`.
+- A four-digit time gains `00` seconds.
+- A missing band is filled from the frequency.
+- A frequency finer than 1 Hz is rounded to the nearest Hz.
+
+The original record is always kept untouched in `qso_origin`.
+
+**Reading details:**
+
+- A field length that doesn't fit is tried as bytes and then as characters, and the one that ends cleanly before the next tag wins. If neither fits, the value runs to the next valid tag, trailing spaces and line breaks are trimmed, and the record is reported.
+- A file that isn't valid UTF-8 is read as Windows-1252, and the report says so.
+- The writer writes UTF-8 and counts lengths in characters.
+
 ## 6. Import
 
 ### Upload choice
@@ -114,11 +130,14 @@ Every ADIF import screen has an **Upload to external services** checkbox. It sta
 - Watched folders have no import screen, so each folder has its own setting.
 - QRZ lookups run either way. The checkbox controls uploads only.
 
-If records have no station call, ask once for the file and suggest WW8L.
+- In step 1A, before services can be switched on and off, all six services count as switched on.
+- A QSO the file marks as already sent to a service (such as `LOTW_QSL_SENT=Y` or `QRZCOM_QSO_UPLOAD_STATUS=Y`) is recorded as `sent` for that service, whether the box is checked or not.
+
+The station call comes from `STATION_CALLSIGN`, or `OPERATOR` if that is missing. If records have neither, ask once for the file and suggest WW8L.
 
 ### IDs
 
-A record carrying `APP_LOGBOOKMAGIC_ID` keeps it. Otherwise the ID is a version 5 UUID made from the station call, worked call, start time, band, mode and submode after normalizing them. The same record imported on two devices gets the same ID.
+A record carrying `APP_LOGBOOKMAGIC_ID` keeps it. Otherwise the ID is a version 5 UUID made from the station call, worked call, start time, band, mode and submode after normalizing them. The start time includes seconds; a four-digit time counts as `:00`. The UUID namespace is fixed in the core library and never changes. The same record imported on two devices gets the same ID.
 
 ### Duplicate matching
 

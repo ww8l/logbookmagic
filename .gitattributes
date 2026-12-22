@@ -1,0 +1,2 @@
+# Fixtures test exact bytes (line endings, BOMs, encodings). Never convert them.
+fixtures/** -text

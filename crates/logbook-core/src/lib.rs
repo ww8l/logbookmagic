@@ -4,6 +4,8 @@
 //! platform runs the same tested code. This crate must never depend on Tauri
 //! or any UI code.
 
+pub mod adif;
+
 /// The library version, shown in the app's About box.
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")

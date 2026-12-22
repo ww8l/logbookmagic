@@ -30,6 +30,8 @@ npm run typecheck && npm test                # screens: types and tests
 cargo test --workspace                       # Rust tests
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
+python3 scripts/make_adif_fixtures.py          # rewrite fixtures/adif (made-up data)
+cargo run --release -p logbook-core --example adif_timing   # time 100,000 QSOs
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of these on macOS, Windows and Linux.
