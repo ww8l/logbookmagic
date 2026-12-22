@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type ReviewView } from "../api";
 import { Button, Notice } from "../ui";
+
+/** Reviews shown at a time, so a long list stays quick. */
+const PAGE = 50;
 
 const SHOWN_FIRST = ["CALL", "QSO_DATE", "TIME_ON", "BAND", "FREQ", "MODE", "SUBMODE"];
 
@@ -14,6 +18,8 @@ function orderedKeys(a: Record<string, string>, b: Record<string, string>): stri
 export default function ReviewScreen({ onChanged }: { onChanged: () => void }) {
   const [items, setItems] = useState<ReviewView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [shown, setShown] = useState(PAGE);
+  const [busy, setBusy] = useState(false);
 
   async function reload() {
     try {
@@ -38,13 +44,45 @@ export default function ReviewScreen({ onChanged }: { onChanged: () => void }) {
     }
   }
 
+  async function keepAll() {
+    if (!items) return;
+    const yes = await ask(
+      `Keep both QSOs of all ${items.length.toLocaleString("en-US")} pairs as separate contacts? ` +
+        "Nothing is deleted, and their uploads follow each import's upload choice.",
+      { title: "Keep both for all", kind: "warning", okLabel: "Keep both for all" },
+    );
+    if (!yes) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.keepAllReviews();
+      await reload();
+      onChanged();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!items) return <p className="text-sm text-slate-500">Loading…</p>;
 
   return (
     <div className="flex flex-col gap-4">
       {error && <Notice kind="error">{error}</Notice>}
       {items.length === 0 && <Notice kind="info">Nothing to review.</Notice>}
-      {items.map((r) => {
+      {items.length > 1 && (
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-slate-600">
+            {items.length.toLocaleString("en-US")} pairs to review
+          </span>
+          <Button onClick={keepAll} disabled={busy}>
+            Two contacts: keep both for all
+          </Button>
+          {busy && <span className="text-sm text-slate-500">Working…</span>}
+        </div>
+      )}
+      {items.slice(0, shown).map((r) => {
         const a = r.imported?.fields ?? {};
         const b = r.other?.fields ?? {};
         return (
@@ -79,6 +117,13 @@ export default function ReviewScreen({ onChanged }: { onChanged: () => void }) {
           </section>
         );
       })}
+      {items.length > shown && (
+        <div>
+          <Button onClick={() => setShown(shown + PAGE)}>
+            Show {Math.min(PAGE, items.length - shown)} more
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

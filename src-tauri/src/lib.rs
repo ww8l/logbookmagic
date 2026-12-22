@@ -237,6 +237,15 @@ async fn resolve_review(state: tauri::State<'_, AppState>, id: i64, merge: bool)
 }
 
 #[tauri::command]
+async fn keep_all_reviews(state: tauri::State<'_, AppState>) -> CmdResult<usize> {
+    state
+        .log
+        .resolve_all_reviews(ReviewAction::KeepBoth)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
 async fn export_log(state: tauri::State<'_, AppState>, path: String) -> CmdResult<i64> {
     let text = export::export_log(&state.log).await.map_err(err)?;
     let count = state.log.qso_count().await.map_err(err)?;
@@ -288,6 +297,7 @@ pub fn run() {
             run_import,
             list_reviews,
             resolve_review,
+            keep_all_reviews,
             export_log,
             lossless_check,
         ])

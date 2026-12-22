@@ -550,6 +550,15 @@ impl Log {
         Ok(survivor)
     }
 
+    /// Resolves every open review the same way. Returns how many.
+    pub async fn resolve_all_reviews(&self, action: ReviewAction) -> Result<usize> {
+        let open = self.open_reviews().await?;
+        for r in &open {
+            self.resolve_review(r.id, action).await?;
+        }
+        Ok(open.len())
+    }
+
     /// Every live QSO, oldest first, for export and lists.
     pub async fn all_qsos(&self) -> Result<Vec<Qso>> {
         let rows = sqlx::query(

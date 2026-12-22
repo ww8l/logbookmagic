@@ -37,6 +37,16 @@ async fn main() {
         );
     }
     println!("open reviews: {}", log.open_reviews().await.unwrap().len());
+    let t = Instant::now();
+    let n = log
+        .resolve_all_reviews(logbook_core::store::ReviewAction::KeepBoth)
+        .await
+        .unwrap();
+    println!(
+        "kept both for all {n} reviews in {:.1?}; {} QSOs in log",
+        t.elapsed(),
+        log.qso_count().await.unwrap()
+    );
     log.close().await;
     std::fs::remove_dir_all(&dir).ok();
 }

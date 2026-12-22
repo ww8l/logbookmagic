@@ -72,6 +72,7 @@ export const api = {
   ) => invoke<ImportDone>("run_import", { path, upload, stationCall, fingerprintSeen }),
   listReviews: () => invoke<ReviewView[]>("list_reviews"),
   resolveReview: (id: number, merge: boolean) => invoke<void>("resolve_review", { id, merge }),
+  keepAllReviews: () => invoke<number>("keep_all_reviews"),
   exportLog: (path: string) => invoke<number>("export_log", { path }),
   losslessCheck: (path: string) => invoke<CheckResult>("lossless_check", { path }),
 };

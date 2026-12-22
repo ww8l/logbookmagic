@@ -556,3 +556,30 @@ async fn three_versions_of_one_qso_are_all_kept() {
     let c = lossless::check(text.as_bytes()).await.unwrap();
     assert!(c.passed(), "{}", c.to_text());
 }
+
+#[tokio::test]
+async fn all_reviews_can_be_kept_at_once() {
+    let log = Log::open_in_memory().await.unwrap();
+    let mut text = String::from("x<EOH>\n");
+    for m in 0..5 {
+        text += &rec("K9ZZZ", &format!("12{m}0"), "20m", "FT8", "");
+    }
+    let r = import::import(&log, text.as_bytes(), &opts(true))
+        .await
+        .unwrap();
+    assert_eq!(r.reviews, 4);
+    let n = log
+        .resolve_all_reviews(ReviewAction::KeepBoth)
+        .await
+        .unwrap();
+    assert_eq!(n, 4);
+    assert!(log.open_reviews().await.unwrap().is_empty());
+    assert_eq!(log.qso_count().await.unwrap(), 5);
+    for id in log.qso_ids(false).await.unwrap() {
+        let ups = log.uploads(&id).await.unwrap();
+        assert!(
+            ups.iter().all(|(_, s)| *s == UploadStatus::Pending),
+            "box was checked"
+        );
+    }
+}
