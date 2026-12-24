@@ -4,3 +4,10 @@ export const APP_NAME = "WW8L Logbook Magic";
 export function windowTitle(coreVersion?: string): string {
   return coreVersion ? `${APP_NAME} ${coreVersion}` : APP_NAME;
 }
+
+/** How shortcuts are written: "⌘" on the Mac, "Ctrl+" elsewhere. */
+export function shortcutKey(platform: string): string {
+  return /Mac|iPhone|iPad/i.test(platform) ? "⌘" : "Ctrl+";
+}
+
+export const MOD = shortcutKey(typeof navigator === "undefined" ? "" : navigator.platform);

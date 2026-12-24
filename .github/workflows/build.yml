@@ -1,0 +1,42 @@
+name: Build
+
+# Builds the Windows installers. Run it from the Actions tab ("Run workflow"),
+# or it runs by itself on every push to main. The installers are attached to
+# the run as "windows-installers" and kept for 30 days.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: Windows installers
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install npm packages
+        run: npm ci
+
+      - name: Build the app and its installers
+        run: npm run tauri build -- --bundles nsis,msi
+
+      - name: Keep the installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 30

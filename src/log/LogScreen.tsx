@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Earlier, type EntryArgs, type Filter } from "../api";
+import { MOD } from "../appInfo";
 import { Notice } from "../ui";
 import EarlierPanel from "./EarlierPanel";
 import Editor from "./Editor";
@@ -233,10 +234,12 @@ export default function LogScreen({
         <span>{status}</span>
         {undoLabel && (
           <button type="button" className="text-blue-700 underline" onClick={doUndo}>
-            Undo {undoLabel} (⌘Z)
+            Undo {undoLabel} ({MOD}Z)
           </button>
         )}
-        <span className="ml-auto">⌘L call · ⌘F search · ↑↓ and Delete in the table</span>
+        <span className="ml-auto">
+          {MOD}L call · {MOD}F search · ↑↓ and Delete in the table
+        </span>
       </div>
     </div>
   );
