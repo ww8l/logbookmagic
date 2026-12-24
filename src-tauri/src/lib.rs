@@ -13,10 +13,13 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use tauri::{Emitter, Manager};
 
+mod lookups;
+
 struct AppState {
     log: Log,
     /// The session for contacts typed while the app is open.
     session_id: String,
+    lookups: lookups::Lookups,
 }
 
 type CmdResult<T> = Result<T, String>;
@@ -700,7 +703,12 @@ pub fn run() {
                     .await?;
                 Ok::<_, logbook_core::store::StoreError>((log, session))
             })?;
-            app.manage(AppState { log, session_id });
+            app.manage(AppState {
+                log,
+                session_id,
+                lookups: lookups::Lookups::new(),
+            });
+            tauri::async_runtime::spawn(lookups::run(app.handle().clone()));
             tauri::async_runtime::spawn(watch_loop(app.handle().clone()));
             Ok(())
         })
@@ -728,6 +736,10 @@ pub fn run() {
             remove_watch_folder,
             export_log,
             lossless_check,
+            lookups::lookup_status,
+            lookups::lookup_sign_in,
+            lookups::lookup_sign_out,
+            lookups::queue_lookups,
         ])
         .run(tauri::generate_context!())
         .expect("error while running WW8L Logbook Magic");

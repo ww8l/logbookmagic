@@ -17,6 +17,7 @@ export default function FilterBar({
   modes,
   count,
   searchRef,
+  onLookUp,
 }: {
   value: FilterState;
   onChange: (f: FilterState) => void;
@@ -24,6 +25,8 @@ export default function FilterBar({
   modes: string[];
   count: number | null;
   searchRef: RefObject<HTMLInputElement | null>;
+  /** Looks up every contact shown. */
+  onLookUp: () => void;
 }) {
   const set = (k: keyof FilterState) => (v: string) => onChange({ ...value, [k]: v });
   const active = Object.values(value).some((v) => v !== "");
@@ -85,6 +88,11 @@ export default function FilterBar({
           onClick={() => onChange(EMPTY_FILTER)}
         >
           Clear
+        </button>
+      )}
+      {active && !!count && (
+        <button type="button" className="text-sm text-blue-700 underline" onClick={onLookUp}>
+          Look up shown
         </button>
       )}
       <span className="ml-auto text-sm text-slate-500 tabular-nums">

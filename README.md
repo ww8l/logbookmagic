@@ -3,9 +3,9 @@
 A ham radio logger for the Mac and Windows. It keeps every imported record
 exactly as it was received, never changes a source file, and works offline.
 
-This is step 1A: the log itself. You can type contacts in, import and export
-ADIF, watch folders (such as WSJT-X's log), and sort out duplicates. Lookups,
-uploads, sync and radio control come in later steps. [`DESIGN.md`](DESIGN.md)
+Step 1A, the log itself, is done, and step 1B has begun. You can type contacts in, import and export
+ADIF, watch folders (such as WSJT-X's log), sort out duplicates, and fill
+blanks from QRZ. Uploads, sync and radio control come in later steps. [`DESIGN.md`](DESIGN.md)
 is the full specification, and section 14 lists the steps.
 
 ## What it does now
@@ -19,6 +19,9 @@ is the full specification, and section 14 lists the steps.
   and grow. Only complete records are read, and files are only ever read.
 - **Review list.** Close contacts that might be the same one wait for you to
   decide: *Same contact* or *Two contacts*.
+- **QRZ lookups.** Sign in on the Services tab, and new contacts get their
+  name, grid, state, county, country and zones where those are blank. A logged
+  value is never replaced. Needs a QRZ XML subscription.
 - **Export and lossless check.** Export the whole log as ADIF, or check that a
   file comes back from the log with nothing lost.
 

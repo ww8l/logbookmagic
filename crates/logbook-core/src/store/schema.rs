@@ -24,6 +24,10 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 2,
         sql: V2,
     },
+    Migration {
+        version: 3,
+        sql: V3,
+    },
 ];
 
 // Inside the database, QSOs and devices are referred to by small numbers
@@ -230,6 +234,20 @@ CREATE TABLE watch_file (
     error        TEXT,
     PRIMARY KEY (folder_id, path)
 ) STRICT, WITHOUT ROWID;
+"#;
+
+// QSOs waiting for a call lookup. Like watched folders, the queue belongs to
+// this computer and is never synced; the values it fills in are.
+const V3: &str = r#"
+CREATE TABLE lookup_queue (
+    qso_n     INTEGER PRIMARY KEY,
+    -- 1 for lookups asked for in bulk, which wait behind new contacts.
+    bulk      INTEGER NOT NULL CHECK (bulk IN (0, 1)),
+    queued_at INTEGER NOT NULL,
+    -- Failures for this QSO alone, not for a lost connection.
+    attempts  INTEGER NOT NULL DEFAULT 0,
+    next_at   INTEGER NOT NULL DEFAULT 0
+) STRICT;
 "#;
 
 /// The newest schema version.

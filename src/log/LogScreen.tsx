@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type Earlier, type EntryArgs, type Filter } from "../api";
 import { MOD } from "../appInfo";
 import { Notice } from "../ui";
@@ -181,6 +182,23 @@ export default function LogScreen({
     }
   }
 
+  async function lookUp(ids: string[]) {
+    setError(null);
+    try {
+      if (ids.length > 1) {
+        const yes = await ask(
+          `Look up ${ids.length.toLocaleString("en-US")} contacts on QRZ? Only blanks are filled, with what QRZ says today. It works through about one station a second.`,
+          { title: "Look up contacts", okLabel: "Look up" },
+        );
+        if (!yes) return;
+      }
+      await api.queueLookups(ids);
+      setStatus(ids.length > 1 ? `Looking up ${ids.length.toLocaleString("en-US")} contacts` : "Looking up");
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
   async function restoreQso(id: string) {
     await api.restoreQso(id);
     pushUndo({ label: "restore", run: () => api.deleteQso(id) });
@@ -212,6 +230,7 @@ export default function LogScreen({
         modes={modes}
         count={rows?.length ?? null}
         searchRef={searchRef}
+        onLookUp={() => rows && lookUp(rows.map((r) => r[0]))}
       />
       <div className="flex min-h-0 flex-1 gap-2">
         {rows ? (
@@ -222,7 +241,8 @@ export default function LogScreen({
         {selected && (
           <Editor
             id={selected}
-            version={version}
+            version={version + outside}
+            onLookUp={() => lookUp([selected])}
             onEdit={edit}
             onDelete={deleteQso}
             onRestore={restoreQso}

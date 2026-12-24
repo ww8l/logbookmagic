@@ -185,7 +185,7 @@ impl Log {
     ) -> Result<()> {
         let now = now_ms();
         for chunk in items.chunks(2000) {
-            let mut tx = self.pool.begin().await?;
+            let mut tx = self.write_tx().await?;
             let mut counter: i64 = super::meta_get(&mut tx, "counter")
                 .await?
                 .and_then(|v| v.parse().ok())
@@ -289,7 +289,7 @@ impl Log {
     /// its conflicting values stay in its history and origin. Returns the
     /// surviving ID.
     pub async fn merge(&self, a: &str, b: &str) -> Result<String> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.write_tx().await?;
         let a = resolve(&mut tx, a).await?;
         let b = resolve(&mut tx, b).await?;
         if a == b {
@@ -301,6 +301,7 @@ impl Log {
         let sn = require_qso(&mut tx, &survivor).await?;
         let ln = require_qso(&mut tx, &loser).await?;
 
+        let mut filled: Vec<&str> = Vec::new();
         let loser_qso = read_qso(&mut tx, &loser).await?.expect("checked above");
         for (field, value) in &loser_qso.fields {
             if field == "session_id" {
@@ -328,8 +329,11 @@ impl Log {
                     },
                 )
                 .await?;
+                filled.push(field);
             }
         }
+        self.merge_lookup(&mut tx, &survivor, sn, ln, &filled)
+            .await?;
 
         // Uploads: the survivor keeps the furthest-along status per service.
         let loser_ups = sqlx::query("SELECT service, status, detail FROM upload WHERE qso_n = ?")

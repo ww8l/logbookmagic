@@ -90,6 +90,7 @@ function EditBox({
 export default function Editor({
   id,
   version,
+  onLookUp,
   onEdit,
   onDelete,
   onRestore,
@@ -98,6 +99,7 @@ export default function Editor({
   id: string;
   /** Changes whenever the log changes, so the panel reloads. */
   version: number;
+  onLookUp: () => void;
   onEdit: (id: string, key: string, value: string | null, old: string | null) => Promise<void>;
   onDelete: (id: string) => void;
   onRestore: (id: string) => void;
@@ -222,7 +224,10 @@ export default function Editor({
             {d.deleted ? (
               <Button onClick={() => onRestore(id)}>Restore</Button>
             ) : (
-              <Button onClick={() => onDelete(id)}>Delete QSO</Button>
+              <>
+                <Button onClick={onLookUp}>Look up on QRZ</Button>
+                <Button onClick={() => onDelete(id)}>Delete QSO</Button>
+              </>
             )}
           </div>
         </>

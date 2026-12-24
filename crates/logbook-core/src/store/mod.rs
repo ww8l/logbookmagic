@@ -14,18 +14,20 @@
 //! still beats any lookup, so a lookup can't fill it again.
 
 pub mod fields;
+mod lookups;
 mod ops;
 pub mod schema;
 
 use fields::{field_key, FieldKey, Kind};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
-use sqlx::{Row, SqliteConnection, SqlitePool};
+use sqlx::{Row, Sqlite, SqliteConnection, SqlitePool, Transaction};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use lookups::{Applied, Queued};
 pub use ops::{MatchRow, NewQso, Review, ReviewAction, Service, UploadStatus, SERVICES};
 pub use schema::MigrationReport;
 
@@ -270,6 +272,13 @@ impl Log {
         &self.pool
     }
 
+    /// Starts a transaction that will write. It takes the write lock at once:
+    /// one that read first and then found another writer had been in would
+    /// fail, and background work must never make logging a contact fail.
+    pub(crate) async fn write_tx(&self) -> Result<Transaction<'static, Sqlite>> {
+        Ok(self.pool.begin_with("BEGIN IMMEDIATE").await?)
+    }
+
     pub async fn close(self) {
         self.pool.close().await;
     }
@@ -299,7 +308,7 @@ impl Log {
         values: &[(&str, &str)],
         source: Source,
     ) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.write_tx().await?;
         if qso_n(&mut tx, id).await?.is_some() {
             return Err(StoreError::Invalid(format!("QSO {id} already exists")));
         }
@@ -314,10 +323,11 @@ impl Log {
 
     /// Sets or clears one field by hand. The operator can change anything.
     pub async fn set_field(&self, qso_id: &str, field: &str, value: Option<&str>) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.write_tx().await?;
         require_qso(&mut tx, qso_id).await?;
         self.local_change(&mut tx, qso_id, field, value, Source::Operator)
             .await?;
+        self.recheck_lookup(&mut tx, qso_id, &[field]).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -349,8 +359,24 @@ impl Log {
         values: &[(&str, &str)],
         source: Source,
     ) -> Result<Vec<String>> {
-        let mut tx = self.pool.begin().await?;
-        let n = require_qso(&mut tx, qso_id).await?;
+        let mut tx = self.write_tx().await?;
+        let filled = self.fill_in(&mut tx, qso_id, values, source).await?;
+        if source == Source::Import {
+            let keys: Vec<&str> = filled.iter().map(String::as_str).collect();
+            self.recheck_lookup(&mut tx, qso_id, &keys).await?;
+        }
+        tx.commit().await?;
+        Ok(filled)
+    }
+
+    async fn fill_in(
+        &self,
+        tx: &mut SqliteConnection,
+        qso_id: &str,
+        values: &[(&str, &str)],
+        source: Source,
+    ) -> Result<Vec<String>> {
+        let n = require_qso(tx, qso_id).await?;
         // One read for every field's source, then only the fills needed.
         let current: HashMap<String, i64> =
             sqlx::query("SELECT field, source FROM field_source WHERE qso_n = ?")
@@ -371,12 +397,10 @@ impl Log {
                 Some(code) => Source::from_code(*code)? == Source::Lookup,
             };
             if blank {
-                self.local_change(&mut tx, qso_id, k, Some(v), source)
-                    .await?;
+                self.local_change(tx, qso_id, k, Some(v), source).await?;
                 filled.push(k.to_string());
             }
         }
-        tx.commit().await?;
         Ok(filled)
     }
 
@@ -394,7 +418,7 @@ impl Log {
     /// change twice does nothing the second time. Returns true if it is now
     /// the field's winning value.
     pub async fn apply(&self, change: &Change) -> Result<bool> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.write_tx().await?;
         let won = apply_change(&mut tx, change).await?;
         tx.commit().await?;
         Ok(won)

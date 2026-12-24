@@ -8,6 +8,7 @@ pub mod adif;
 pub mod export;
 pub mod import;
 pub mod logging;
+pub mod lookup;
 pub mod lossless;
 pub mod store;
 pub mod watch;

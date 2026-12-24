@@ -7,8 +7,9 @@ import ExportScreen from "./screens/ExportScreen";
 import FoldersScreen from "./screens/FoldersScreen";
 import ImportScreen from "./screens/ImportScreen";
 import ReviewScreen from "./screens/ReviewScreen";
+import ServicesScreen from "./screens/ServicesScreen";
 
-type Tab = "log" | "import" | "folders" | "review" | "export";
+type Tab = "log" | "import" | "folders" | "review" | "export" | "services";
 
 function newsText(n: WatchNews): string | null {
   if (n.errors.length) return `Watched folder: ${n.errors[0]}`;
@@ -51,12 +52,21 @@ export default function App() {
     };
   }, [refresh]);
 
+  // Looked-up details were filled in.
+  useEffect(() => {
+    const stop = listen("log-changed", () => setOutside((n) => n + 1));
+    return () => {
+      stop.then((f) => f());
+    };
+  }, []);
+
   const tabs: [Tab, string][] = [
     ["log", "Log"],
     ["import", "Import"],
     ["folders", "Folders"],
     ["review", `Review${summary?.open_reviews ? ` (${summary.open_reviews})` : ""}`],
     ["export", "Export & check"],
+    ["services", "Services"],
   ];
 
   return (
@@ -97,6 +107,7 @@ export default function App() {
         {tab === "folders" && <FoldersScreen outside={outside} />}
         {tab === "review" && <ReviewScreen onChanged={refresh} />}
         {tab === "export" && <ExportScreen />}
+        {tab === "services" && <ServicesScreen />}
       </main>
     </div>
   );

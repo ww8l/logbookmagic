@@ -443,6 +443,17 @@ pub async fn import_parsed(
     }
     log.insert_new_qsos(&new_qsos, Source::Import, Some(&batch_id), src)
         .await?;
+    let recent: Vec<&str> = new_qsos
+        .iter()
+        .filter(|q| {
+            q.values
+                .iter()
+                .find(|(k, _)| k == "start_utc")
+                .is_some_and(|(_, v)| crate::lookup::is_recent(v))
+        })
+        .map(|q| q.id.as_str())
+        .collect();
+    log.queue_lookups(&recent, false).await?;
 
     let mut r = ImportResult {
         batch_id: batch_id.clone(),

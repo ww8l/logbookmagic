@@ -348,6 +348,7 @@ impl Log {
             None,
         )
         .await?;
+        self.queue_lookups(&[id.as_str()], false).await?;
         Ok(id)
     }
 }

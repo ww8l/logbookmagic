@@ -55,7 +55,7 @@ logbookmagic/
   docs/
 ```
 
-One desktop, the **hub**, does all uploads and nightly snapshots. Every other device syncs to it through the bucket. The Mac is the assumed hub.
+One desktop, the **hub**, does all uploads and nightly snapshots. Every other device syncs to it through the bucket. The Mac is the hub.
 
 Development is on the Mac. GitHub's build machines produce the Windows and Linux versions.
 
@@ -74,6 +74,7 @@ Development is on the Mac. GitHub's build machines produce the Windows and Linux
 | `upload` | One row per QSO and service: pending, sent, accepted, failed, held |
 | `import_batch` | File, time, counts, and the upload choice |
 | `call_cache` | Lookup results and fetch date |
+| `lookup_queue` | QSOs waiting for a lookup, on this computer only |
 
 - Every QSO has a session from day one, even before radio control exists. Each import (a file, or a batch from a watched folder) gets its own session: the software is the file's `PROGRAMID` and the start time is the import time.
 - Times are stored in UTC. Local time is display only.
@@ -211,8 +212,27 @@ Record changes in this form from step 1A, although syncing arrives in 1C.
 ## 8. Lookups
 
 - QRZ fills name, grid, state, county, country and zones where they are blank.
-- Results are cached, and QSOs queue when offline.
+- Results are cached, and QSOs queue when offline. A result is reused for 30 days, and "no such call" for 1 day *(starting values)*.
 - For park-to-park contacts and calls signed /P or /M, leave grid, state and county blank unless the other station sent them or their park supplies them. QRZ gives the home address.
+
+**Which QSOs:** typed ones, and imported ones (by hand or from a watched folder) that started in the last 7 days *(starting value)*. Older ones are looked up only when the operator selects them and asks: QRZ gives today's address, not the one at the time. New contacts go ahead of a bulk request.
+
+**What is filled:**
+
+- Zones follow the same rule as grid, state and county.
+- A logged park, SIG or summit reference, or a logged grid (first four characters), state or county that differs from QRZ's, also means the station was away.
+- `/QRP` counts as home. `/P`, `/M` and `/A` get name and country. Any other addition, such as `DL/K9ZZZ`, `K9ZZZ/4` or `/MM`, gets the name only.
+- Country is QRZ's `land` (the DXCC entity), not `country` (the mailing address). If the address is in another entity, the place is left blank.
+- A grid QRZ worked out from a ZIP code is cut to four characters. One that is only the middle of a state or country is not used.
+- State and county are filled only for the United States, Alaska and Hawaii. County is written as ADIF has it: `OH,Franklin`.
+- If the call is corrected, everything the lookup filled is withdrawn and looked up again. If a park, grid, state or county is added or changed, the looked-up place is withdrawn and worked out again. Logged and typed values are never touched.
+
+**How:**
+
+- The lookup client is in the core library, for every platform. One request a second at most, by HTTPS POST so the password and session key are never in a web address.
+- A wrong password is tried once, then waits for a new sign-in. No connection is retried after a minute. A refused account is left alone for a day.
+- The queue belongs to this computer and is never synced; the values it fills are.
+- The QRZ username is a setting in the log. The password is in the operating system's secure storage.
 
 ## 9. Uploads
 
@@ -312,8 +332,6 @@ Releases are numbered by date, `YY.M.D` with no leading zeros (26.12.23). Pushin
 
 ## 15. Still open
 
-- QRZ subscription level (needed for 1B).
-- Which computer is the hub; the Mac is assumed (1B).
 - Club Log app key, requested from its helpdesk (1B).
 - Storage provider (1C).
 - Paid Apple developer account; without it an iPad build stops opening after 7 days (1C).

@@ -132,7 +132,22 @@ export interface WatchNews {
   errors: string[];
 }
 
+export interface LookupStatus {
+  signed_in_as: string | null;
+  subscribed_until: string | null;
+  lookups_today: string | null;
+  /** A notice from QRZ. */
+  message: string | null;
+  error: string | null;
+  waiting: number;
+}
+
 export const api = {
+  lookupStatus: () => invoke<LookupStatus>("lookup_status"),
+  lookupSignIn: (username: string, password: string) =>
+    invoke<void>("lookup_sign_in", { username, password }),
+  lookupSignOut: () => invoke<void>("lookup_sign_out"),
+  queueLookups: (ids: string[]) => invoke<void>("queue_lookups", { ids }),
   coreVersion: () => invoke<string>("core_version"),
   logSummary: () => invoke<LogSummary>("log_summary"),
   previewImport: (path: string, stationCall: string | null) =>
