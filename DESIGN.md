@@ -308,6 +308,8 @@ A control operator stays present. Review the FCC automatic control rules before 
 
 RUMlogNG stays the official log until 1C passes.
 
+Releases are numbered by date, `YY.M.D` with no leading zeros (26.12.23). Pushing a tag `vYY.M.D` builds the Mac and Windows installers into a draft GitHub Release.
+
 ## 15. Still open
 
 - QRZ subscription level (needed for 1B).

@@ -1,0 +1,66 @@
+name: Release
+
+# Builds the Mac and Windows installers into a DRAFT GitHub Release when a
+# version tag is pushed. Versions are dates, YY.M.D (v26.12.23). Set the version
+# in Cargo.toml, package.json and src-tauri/tauri.conf.json first, and publish
+# the draft once it has been checked.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: --target universal-apple-darwin --bundles app,dmg
+          - platform: windows-latest
+            args: --bundles nsis,msi
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the version
+        shell: bash
+        run: |
+          for f in package.json src-tauri/tauri.conf.json; do
+            v=$(node -p "require('./$f').version")
+            test "v$v" = "$GITHUB_REF_NAME" || { echo "$f says $v"; exit 1; }
+          done
+          grep -qF "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Add both Mac targets
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install npm packages
+        run: npm ci
+
+      - name: Build into a draft release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: WW8L Logbook Magic ${{ github.ref_name }}
+          releaseBody: Release notes to follow.
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}

@@ -26,13 +26,15 @@ Nothing is uploaded anywhere yet.
 
 ## Install
 
-- **Windows:** download `windows-installers` from the latest run of the
-  *Build* workflow on the repository's Actions tab, unzip it and run the
-  `.exe`. The app isn't signed yet, so Windows may say it "protected your PC":
-  click *More info*, then *Run anyway*.
-- **Mac:** build it yourself (below). The app is in
-  `target/release/bundle/macos`. The first time, right-click it and choose
-  *Open*, because it isn't signed yet.
+Download the newest version from the
+[Releases page](https://github.com/ww8l/logbookmagic/releases/latest).
+
+- **Mac** (Apple Silicon or Intel): open the `.dmg` and drag the app to
+  Applications. The app isn't notarized, so macOS blocks it the first time.
+  Dismiss the warning, open *System Settings > Privacy & Security*, and click
+  *Open Anyway*.
+- **Windows:** run the `-setup.exe`. The app isn't signed, so Windows may say
+  it "protected your PC": click *More info*, then *Run anyway*.
 
 The log is a single file, `logbook.sqlite`, in the app's data folder:
 `~/Library/Application Support/com.ww8l.logbookmagic` on the Mac and
