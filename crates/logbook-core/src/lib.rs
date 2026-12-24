@@ -10,6 +10,7 @@ pub mod import;
 pub mod logging;
 pub mod lossless;
 pub mod store;
+pub mod watch;
 
 /// The library version, shown in the app's About box.
 pub fn version() -> &'static str {

@@ -23,6 +23,7 @@ async fn main() {
         upload: false,
         station_call: Some("WW8L".into()),
         source_file: None,
+        ..Default::default()
     };
 
     let t = Instant::now();

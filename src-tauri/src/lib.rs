@@ -5,12 +5,13 @@ use logbook_core::adif;
 use logbook_core::import::{self, ImportOptions};
 use logbook_core::logging::{Entry, Filter, Row};
 use logbook_core::store::{Log, Qso, ReviewAction, SERVICES};
+use logbook_core::watch;
 use logbook_core::{export, lossless};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 struct AppState {
     log: Log,
@@ -103,6 +104,7 @@ async fn preview_import(
         upload: false,
         station_call,
         source_file: Some(path),
+        ..Default::default()
     };
     let p = import::plan(&state.log, &file, &opts).await.map_err(err)?;
     Ok(Preview {
@@ -166,6 +168,7 @@ async fn run_import(
         upload,
         station_call,
         source_file: Some(path),
+        ..Default::default()
     };
     let r = import::import(&state.log, &bytes, &opts)
         .await
@@ -530,6 +533,146 @@ async fn restore_qso(state: tauri::State<'_, AppState>, id: String) -> CmdResult
     state.log.restore_qso(&id).await.map_err(err)
 }
 
+#[derive(Serialize)]
+struct WatchedFileView {
+    name: String,
+    path: String,
+    added: i64,
+    reviews: i64,
+    waiting: bool,
+    read_at: i64,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct FolderView {
+    id: String,
+    path: String,
+    upload: bool,
+    station_call: String,
+    checked_at: Option<i64>,
+    error: Option<String>,
+    files: Vec<WatchedFileView>,
+}
+
+#[tauri::command]
+async fn list_watch_folders(state: tauri::State<'_, AppState>) -> CmdResult<Vec<FolderView>> {
+    let log = &state.log;
+    let mut out = Vec::new();
+    for f in log.watch_folders().await.map_err(err)? {
+        let files = log
+            .watch_files(&f.id)
+            .await
+            .map_err(err)?
+            .into_iter()
+            .map(|w| WatchedFileView {
+                name: std::path::Path::new(&w.path)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| w.path.clone()),
+                path: w.path,
+                added: w.added,
+                reviews: w.reviews,
+                waiting: w.waiting,
+                read_at: w.read_at,
+                error: w.error,
+            })
+            .collect();
+        out.push(FolderView {
+            id: f.id,
+            path: f.path,
+            upload: f.upload,
+            station_call: f.station_call,
+            checked_at: f.checked_at,
+            error: f.error,
+            files,
+        });
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn add_watch_folder(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    upload: bool,
+    station_call: String,
+) -> CmdResult<()> {
+    state
+        .log
+        .add_watch_folder(&path, upload, &station_call)
+        .await
+        .map(|_| ())
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn set_watch_folder(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    upload: bool,
+    station_call: String,
+) -> CmdResult<()> {
+    state
+        .log
+        .set_watch_folder(&id, upload, &station_call)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn remove_watch_folder(state: tauri::State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.log.remove_watch_folder(&id).await.map_err(err)
+}
+
+#[derive(Serialize, Clone)]
+struct WatchNews {
+    added: usize,
+    reviews: usize,
+    files: Vec<String>,
+    errors: Vec<String>,
+}
+
+/// Looks at the watched folders every two seconds, and tells the screens
+/// when something was imported.
+async fn watch_loop(app: tauri::AppHandle) {
+    let mut last_errors: Vec<String> = Vec::new();
+    loop {
+        let state = app.state::<AppState>();
+        match watch::check_all(&state.log).await {
+            Ok(reads) => {
+                let errors: Vec<String> = reads
+                    .iter()
+                    .filter_map(|r| r.error.as_ref().map(|e| format!("{}: {e}", r.path)))
+                    .collect();
+                let added: usize = reads.iter().map(|r| r.added).sum();
+                let changed = reads.iter().any(|r| r.added + r.merged + r.duplicates > 0);
+                if changed || errors != last_errors {
+                    let news = WatchNews {
+                        added,
+                        reviews: reads.iter().map(|r| r.reviews).sum(),
+                        files: reads
+                            .iter()
+                            .filter(|r| r.added > 0)
+                            .map(|r| {
+                                std::path::Path::new(&r.path)
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().into_owned())
+                                    .unwrap_or_default()
+                            })
+                            .collect(),
+                        errors: errors.clone(),
+                    };
+                    let _ = app.emit("watch-news", news);
+                    last_errors = errors;
+                }
+            }
+            Err(e) => eprintln!("watched folders: {e}"),
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
+
 /// The log file. `LOGBOOKMAGIC_DB` points the app at another file, for
 /// trying things without touching the real log.
 fn log_path(app: &tauri::AppHandle) -> Result<PathBuf, Box<dyn std::error::Error>> {
@@ -558,6 +701,7 @@ pub fn run() {
                 Ok::<_, logbook_core::store::StoreError>((log, session))
             })?;
             app.manage(AppState { log, session_id });
+            tauri::async_runtime::spawn(watch_loop(app.handle().clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -578,6 +722,10 @@ pub fn run() {
             edit_field,
             delete_qso,
             restore_qso,
+            list_watch_folders,
+            add_watch_folder,
+            set_watch_folder,
+            remove_watch_folder,
             export_log,
             lossless_check,
         ])

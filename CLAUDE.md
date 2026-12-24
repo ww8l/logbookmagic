@@ -34,6 +34,7 @@ cargo fmt --all
 python3 scripts/make_adif_fixtures.py          # rewrite fixtures/adif (made-up data)
 cargo run --release -p logbook-core --example adif_timing   # time reading 100,000 QSOs
 cargo run --release -p logbook-core --example import_timing  # time importing 100,000 QSOs
+cargo run --release -p logbook-core --example watch_timing   # time a growing WSJT-X log on a 78,000-QSO log
 cargo run --release -p logbook-core --bin lossless-check -- file.adi
 ```
 

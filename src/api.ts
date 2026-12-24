@@ -104,6 +104,34 @@ export interface QsoDetail {
   origins: string[];
 }
 
+export interface WatchedFileView {
+  name: string;
+  path: string;
+  added: number;
+  reviews: number;
+  waiting: boolean;
+  read_at: number;
+  error: string | null;
+}
+
+export interface FolderView {
+  id: string;
+  path: string;
+  upload: boolean;
+  station_call: string;
+  checked_at: number | null;
+  error: string | null;
+  files: WatchedFileView[];
+}
+
+/** Sent by the app when a watched folder brought something in. */
+export interface WatchNews {
+  added: number;
+  reviews: number;
+  files: string[];
+  errors: string[];
+}
+
 export const api = {
   coreVersion: () => invoke<string>("core_version"),
   logSummary: () => invoke<LogSummary>("log_summary"),
@@ -131,4 +159,10 @@ export const api = {
     invoke<void>("edit_field", { id, key, value }),
   deleteQso: (id: string) => invoke<void>("delete_qso", { id }),
   restoreQso: (id: string) => invoke<void>("restore_qso", { id }),
+  listWatchFolders: () => invoke<FolderView[]>("list_watch_folders"),
+  addWatchFolder: (path: string, upload: boolean, stationCall: string) =>
+    invoke<void>("add_watch_folder", { path, upload, stationCall }),
+  setWatchFolder: (id: string, upload: boolean, stationCall: string) =>
+    invoke<void>("set_watch_folder", { id, upload, stationCall }),
+  removeWatchFolder: (id: string) => invoke<void>("remove_watch_folder", { id }),
 };

@@ -21,6 +21,7 @@ async fn main() {
         upload: false,
         station_call: Some(call),
         source_file: Some(path.clone()),
+        ..Default::default()
     };
     for round in 1..=2 {
         let t = Instant::now();

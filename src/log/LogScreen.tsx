@@ -28,7 +28,14 @@ function toFilter(f: FilterState): Filter {
 const hasTextToUndo = (el: Element | null) =>
   (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.value !== "";
 
-export default function LogScreen({ onChanged }: { onChanged: () => void }) {
+export default function LogScreen({
+  onChanged,
+  outside,
+}: {
+  onChanged: () => void;
+  /** Goes up when QSOs arrive from elsewhere, such as a watched folder. */
+  outside: number;
+}) {
   const [rows, setRows] = useState<RowTuple[] | null>(null);
   const [filter, setFilter] = useState<FilterState>(EMPTY_FILTER);
   const [bands, setBands] = useState<string[]>([]);
@@ -71,14 +78,14 @@ export default function LogScreen({ onChanged }: { onChanged: () => void }) {
       live = false;
       clearTimeout(t);
     };
-  }, [filter, version]);
+  }, [filter, version, outside]);
 
   useEffect(() => {
     api.bandsAndModes().then(([b, m]) => {
       setBands(b);
       setModes(m);
     });
-  }, [version]);
+  }, [version, outside]);
 
   // Earlier contacts, as the call is typed.
   useEffect(() => {

@@ -157,6 +157,7 @@ pub async fn check(bytes: &[u8]) -> Result<LosslessReport> {
         upload: false,
         station_call: Some(SUGGESTED_STATION_CALL.into()),
         source_file: None,
+        ..Default::default()
     };
 
     // Round trip: file → log 1 → ADIF → log 2 → ADIF.

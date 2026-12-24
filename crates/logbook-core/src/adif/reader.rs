@@ -327,10 +327,12 @@ fn fit_value(bytes: &[u8], start: usize, len: usize, enc: Encoding) -> (usize, F
 pub fn parse(bytes: &[u8]) -> AdifFile {
     let had_bom = bytes.starts_with(BOM);
     let body_start = if had_bom { BOM.len() } else { 0 };
-    let encoding = if std::str::from_utf8(&bytes[body_start..]).is_ok() {
-        Encoding::Utf8
-    } else {
-        Encoding::Windows1252
+    // A file still being written can end partway through a character; that
+    // doesn't make it Windows-1252.
+    let encoding = match std::str::from_utf8(&bytes[body_start..]) {
+        Ok(_) => Encoding::Utf8,
+        Err(e) if e.error_len().is_none() => Encoding::Utf8,
+        Err(_) => Encoding::Windows1252,
     };
 
     let mut header = Header::default();

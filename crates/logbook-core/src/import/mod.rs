@@ -28,6 +28,10 @@ pub struct ImportOptions {
     pub station_call: Option<String>,
     /// The file's path, recorded with the import.
     pub source_file: Option<String>,
+    /// For a watched file: the byte offset already read. Records ending at
+    /// or before it were imported earlier. They are not imported again, but
+    /// still count as earlier records in the same file.
+    pub resume_from: usize,
 }
 
 /// What will happen to one record.
@@ -161,8 +165,10 @@ pub async fn plan(log: &Log, file: &AdifFile, opts: &ImportOptions) -> Result<Pl
     // positions in `p.items` of those that weren't duplicates.
     let mut seen: HashMap<String, Vec<usize>> = HashMap::new();
 
+    // Positions in `p.items` of records read before `opts.resume_from`.
+    let mut read_before: Vec<bool> = Vec::new();
+
     let mut p = Plan {
-        records: file.records.len(),
         unfinished_record: file.unfinished.is_some(),
         program: file
             .header
@@ -178,16 +184,23 @@ pub async fn plan(log: &Log, file: &AdifFile, opts: &ImportOptions) -> Result<Pl
     }
 
     for (index, rec) in file.records.iter().enumerate() {
-        for i in &rec.issues {
-            p.problems.push((Some(index + 1), i.message.clone()));
+        let earlier = rec.span.end <= opts.resume_from;
+        if !earlier {
+            p.records += 1;
+            for i in &rec.issues {
+                p.problems.push((Some(index + 1), i.message.clone()));
+            }
         }
         let mut c = convert(rec);
-        for pr in &c.problems {
-            p.problems.push((Some(index + 1), pr.clone()));
+        if !earlier {
+            for pr in &c.problems {
+                p.problems.push((Some(index + 1), pr.clone()));
+            }
         }
         if c.station_call.is_none() {
             match &opts.station_call {
                 Some(s) if !s.trim().is_empty() => c.supply_station_call(s.trim()),
+                _ if earlier => {}
                 _ => p.missing_station_call += 1,
             }
         }
@@ -269,7 +282,7 @@ pub async fn plan(log: &Log, file: &AdifFile, opts: &ImportOptions) -> Result<Pl
 
         // The same QSO with a different park: the log keeps its park and the
         // file's stays in the original record. Say so.
-        if let Action::Duplicate { of } = &action {
+        if let (false, Action::Duplicate { of }) = (earlier, &action) {
             let theirs = parks.get(of).map(String::as_str);
             if parks_differ(theirs, c.park.as_deref()) {
                 p.problems.push((
@@ -301,8 +314,28 @@ pub async fn plan(log: &Log, file: &AdifFile, opts: &ImportOptions) -> Result<Pl
                     park: c.park.clone(),
                 });
             }
+        } else if earlier && !agrees_with_earlier {
+            // Read on an earlier pass, so already in the log; it is still an
+            // earlier record in this file.
+            if let (Some(k), Some(start), Action::Duplicate { of }) = (key, c.start_utc, &action) {
+                in_file.entry(k).or_default().push(Near {
+                    start,
+                    id: of.clone(),
+                    park: c.park.clone(),
+                });
+            }
         }
 
+        read_before.push(earlier);
+        if earlier {
+            p.items.push(Planned {
+                index,
+                id,
+                action,
+                converted: c,
+            });
+            continue;
+        }
         match &action {
             Action::New => p.new += 1,
             Action::Duplicate { .. } => p.duplicates += 1,
@@ -316,6 +349,9 @@ pub async fn plan(log: &Log, file: &AdifFile, opts: &ImportOptions) -> Result<Pl
             converted: c,
         });
     }
+
+    let mut flags = read_before.into_iter();
+    p.items.retain(|_| !flags.next().unwrap_or(false));
 
     for s in SERVICES {
         let adds = p.items.iter().filter(|i| {
@@ -370,6 +406,7 @@ pub async fn import_parsed(
     file: &AdifFile,
     opts: &ImportOptions,
 ) -> Result<ImportResult> {
+    let _one_at_a_time = log.lock_imports().await;
     let p = plan(log, file, opts).await?;
     if p.missing_station_call > 0 {
         return Err(StoreError::Invalid(format!(

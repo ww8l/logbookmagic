@@ -15,10 +15,16 @@ pub struct Migration {
 }
 
 /// Every migration, in order.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: V1,
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: V1,
+    },
+    Migration {
+        version: 2,
+        sql: V2,
+    },
+];
 
 // Inside the database, QSOs and devices are referred to by small numbers
 // (`qso.n`, `device.n`) to keep the change history compact. Their real IDs
@@ -190,6 +196,40 @@ CREATE TABLE review (
     resolved_at       INTEGER
 ) STRICT;
 CREATE INDEX review_status ON review (status);
+"#;
+
+// Watched folders. These belong to this computer (the paths are its own), so
+// they are settings, not log changes, and are never synced.
+const V2: &str = r#"
+CREATE TABLE watch_folder (
+    id           TEXT PRIMARY KEY,
+    path         TEXT NOT NULL UNIQUE,
+    upload       INTEGER NOT NULL CHECK (upload IN (0, 1)),
+    -- Used only for records with no STATION_CALLSIGN or OPERATOR.
+    station_call TEXT NOT NULL,
+    added_at     INTEGER NOT NULL,
+    checked_at   INTEGER,
+    error        TEXT
+) STRICT;
+
+-- How far each file has been read.
+CREATE TABLE watch_file (
+    folder_id    TEXT NOT NULL REFERENCES watch_folder (id) ON DELETE CASCADE,
+    path         TEXT NOT NULL,
+    -- Byte offset just after the last complete record read.
+    position     INTEGER NOT NULL,
+    -- A checksum of the bytes before `position`, to notice a replaced file.
+    prefix_hash  TEXT NOT NULL,
+    size         INTEGER NOT NULL,
+    modified_ms  INTEGER,
+    read_at      INTEGER NOT NULL,
+    added        INTEGER NOT NULL DEFAULT 0,
+    reviews      INTEGER NOT NULL DEFAULT 0,
+    -- 1 while the file ends partway through a record.
+    waiting      INTEGER NOT NULL DEFAULT 0 CHECK (waiting IN (0, 1)),
+    error        TEXT,
+    PRIMARY KEY (folder_id, path)
+) STRICT, WITHOUT ROWID;
 "#;
 
 /// The newest schema version.

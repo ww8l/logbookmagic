@@ -174,6 +174,14 @@ Station call, worked call, band and mode must agree. USB, LSB and SSB count as t
 - Import a record only when its `<EOR>` is present.
 - Remember the position in each file, and start again from the top if the file shrinks or is replaced. IDs make a re-read harmless.
 - Never edit, move or delete the file.
+- Each folder has its own **Upload to external services** setting, which starts unchecked, and a station call for records with no `STATION_CALLSIGN` or `OPERATOR`, filled in with WW8L. Changes apply to records read from then on.
+- Only `.adi` and `.adif` files directly in the folder are read. Hidden files (such as macOS `._` copies) and folders inside it are skipped.
+- Files already in a folder when it is added are imported too.
+- While the app is open, the folders are checked every 2 seconds. A file whose size and modified time haven't changed is not read.
+- A file whose start no longer matches what was read (checked by a checksum of the bytes already read) counts as replaced.
+- Records read on different passes are still records in the same file, so two close ones go to review, not automatic merge.
+- Each pass that finds new records is one import, with its own session.
+- Folder settings and read positions belong to this computer and are never synced.
 
 ### Starting from RUMlogNG
 

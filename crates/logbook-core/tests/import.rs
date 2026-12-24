@@ -40,6 +40,7 @@ fn opts(upload: bool) -> ImportOptions {
         upload,
         station_call: Some("WW8L".into()),
         source_file: None,
+        ..Default::default()
     }
 }
 

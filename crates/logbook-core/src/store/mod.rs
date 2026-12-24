@@ -170,10 +170,12 @@ pub struct Log {
     device_id: String,
     device_n: i64,
     path: Option<PathBuf>,
+    /// One import at a time, so two can't both add the same QSO.
+    import_lock: tokio::sync::Mutex<()>,
     pub migration: MigrationReport,
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -243,6 +245,7 @@ impl Log {
             device_id,
             device_n,
             path,
+            import_lock: tokio::sync::Mutex::new(()),
             migration,
         })
     }
@@ -255,6 +258,11 @@ impl Log {
     /// The database file, or `None` in memory.
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
+    }
+
+    /// Held while an import runs.
+    pub(crate) async fn lock_imports(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.import_lock.lock().await
     }
 
     /// The connection pool, for other modules in this crate.
