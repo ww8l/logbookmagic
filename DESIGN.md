@@ -46,6 +46,8 @@ It will not decode FT8 itself, and it will not handle multi-operator contests.
 
 All log, ADIF, matching, merge and scoring rules live in the core library, so every platform runs the same tested code. The Tauri layer only passes calls through.
 
+Screens can be light, dark or follow the system, which is the default. The choice is kept on each computer, not in the log. Colors come from the palette in `src/index.css`, which dark mode swaps, so screens use the same classes in both.
+
 ```
 logbookmagic/
   crates/logbook-core/    ADIF, model, storage, matching, merge
@@ -105,7 +107,7 @@ Cases the parser must handle, each with a test:
 - Windows, Mac and mixed line endings, a byte-order mark, and an unfinished last record.
 - Files with 100,000 or more QSOs.
 
-**Export** writes every known field and every extra field. It adds the app's own ID as `APP_LOGBOOKMAGIC_ID`, so a file that comes back is recognized.
+**Export** writes every known field and every extra field. It adds the app's own ID as `APP_LOGBOOKMAGIC_ID`, so a file that comes back is recognized. It covers the full log or a range of UTC dates, both days included; either end can be left open.
 
 **Lossless test:** import, export, import into an empty log, and compare. No QSO or field may be missing. Differences allowed: field order, letter case of tags, and formatting of equal numbers.
 
@@ -191,6 +193,7 @@ RUMlogNG is made complete and fully uploaded by December 31, 2026. Its export ha
 ### Logging by hand
 
 - The entry line takes a call, Tab moves through the fields, Enter logs and Esc clears. Band, frequency and mode carry over to the next contact.
+- A contact needs a band and a mode. Without a radio connected, the entry line says so and shows the band, frequency and mode that will be logged, since they are carried over and may be out of date. Until step 2A that is always the case. Logging with no frequency asks first, once each time the app is open.
 - The start time is when the call is first typed, and the end time is when Enter is pressed. Typing a date or time logs the contact at that time instead.
 - Typed QSOs are `pending` for every service that is switched on.
 - As the call is typed, earlier contacts with that station show, including portable and prefixed forms of the call (`W1AW/P`, `VE3/W1AW`).
@@ -212,6 +215,7 @@ Record changes in this form from step 1A, although syncing arrives in 1C.
 ## 8. Lookups
 
 - QRZ fills name, grid, state, county, country and zones where they are blank.
+- The call on the entry line is looked up when typing pauses for half a second *(starting value)*, once it looks like a whole call. The answer is only shown; the blanks are filled after the contact is logged, so they are recorded as looked up, not typed, and logging never waits.
 - Results are cached, and QSOs queue when offline. A result is reused for 30 days, and "no such call" for 1 day *(starting values)*.
 - For park-to-park contacts and calls signed /P or /M, leave grid, state and county blank unless the other station sent them or their park supplies them. QRZ gives the home address.
 
@@ -232,7 +236,7 @@ Record changes in this form from step 1A, although syncing arrives in 1C.
 - The lookup client is in the core library, for every platform. One request a second at most, by HTTPS POST so the password and session key are never in a web address.
 - A wrong password is tried once, then waits for a new sign-in. No connection is retried after a minute. A refused account is left alone for a day.
 - The queue belongs to this computer and is never synced; the values it fills are.
-- The QRZ username is a setting in the log. The password is in the operating system's secure storage.
+- The QRZ username is a setting in the log. The password is in the operating system's secure storage, and is read only when QRZ has to be asked, since the system may ask the operator first.
 
 ## 9. Uploads
 
@@ -272,6 +276,7 @@ An activation is a mode of the main log. Start one, enter one or more parks, and
 | Sent by | The radio's own keyer, by control command | Playing into the radio while holding transmit |
 | Fallback | An external keyer such as a WinKeyer | The radio's own voice memories |
 
+- A connected radio supplies the band, frequency and mode. If it is lost or stops answering, the entry line shows an alert at once and its last values are never logged as if they were current.
 - F-keys follow the radio's mode. Daily, POTA and hunting have separate message sets.
 - Repeat CQ has an adjustable gap and stops when a call is typed.
 - Enter sends the next message, as in N1MM. It can be turned off.

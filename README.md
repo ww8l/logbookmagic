@@ -19,11 +19,13 @@ is the full specification, and section 14 lists the steps.
   and grow. Only complete records are read, and files are only ever read.
 - **Review list.** Close contacts that might be the same one wait for you to
   decide: *Same contact* or *Two contacts*.
-- **QRZ lookups.** Sign in on the Services tab, and new contacts get their
+- **QRZ lookups.** Sign in on the Services tab, and QRZ's details show as you
+  type a call. New contacts get their
   name, grid, state, county, country and zones where those are blank. A logged
   value is never replaced. Needs a QRZ XML subscription.
-- **Export and lossless check.** Export the whole log as ADIF, or check that a
-  file comes back from the log with nothing lost.
+- **Export and lossless check.** Export the whole log or a range of dates as
+  ADIF, or check that a file comes back from the log with nothing lost.
+- **Light or dark.** Pick *Light*, *Dark* or *System* at the top right.
 
 Nothing is uploaded anywhere yet.
 
@@ -59,6 +61,8 @@ To try things on another log file, leaving yours alone:
 ```bash
 LOGBOOKMAGIC_DB=/path/to/other.sqlite npm run tauri dev
 ```
+
+A development build has an amber header that says DEV and names the open log file.
 
 To build the app and its installer:
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import type { EntryArgs } from "../api";
-import { defaultRst, parseUtc, utcDate, utcTime } from "./format";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { api, type EntryArgs, type TypedLookup } from "../api";
+import { defaultRst, lookupLine, noRadioLine, parseUtc, utcDate, utcTime } from "./format";
 
 const BANDS = ["160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "2m", "70cm"];
 const MODES = ["CW", "SSB", "FM", "AM", "FT8", "FT4", "RTTY", "PSK31"];
@@ -10,6 +11,10 @@ interface Sticky {
   freq: string;
   mode: string;
 }
+
+// Set once a contact is logged with no frequency, so the question comes only
+// once each time the app is open. Kept here to outlast a change of tab.
+let noFreqAccepted = false;
 
 const nowSecs = () => Math.floor(Date.now() / 1000);
 
@@ -52,7 +57,9 @@ export default function EntryBar({
   const [now, setNow] = useState(nowSecs());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [found, setFound] = useState<{ call: string; result: TypedLookup } | null>(null);
   const editingStation = useRef(false);
+  const freqRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     localStorage.setItem("entry.sticky", JSON.stringify(sticky));
@@ -62,6 +69,25 @@ export default function EntryBar({
     const t = setInterval(() => setNow(nowSecs()), 1000);
     return () => clearInterval(t);
   }, []);
+
+  // Look the call up once typing pauses. The answer is only shown here; the
+  // contact's blanks are filled after it is logged, so logging never waits.
+  const wholeGrid = grid.trim().length >= 4 ? grid.trim() : "";
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => {
+      api.lookupTyped(call, wholeGrid).then(
+        (result) => live && setFound(result && { call, result }),
+        () => live && setFound(null),
+      );
+    }, 500);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [call, wholeGrid]);
+  // Never show one station's details beside another's call.
+  const looked = found?.call === call ? found.result : null;
 
   function clear() {
     setCall("");
@@ -117,6 +143,24 @@ export default function EntryBar({
     }
     const blank = (s: string) => (s.trim() === "" ? null : s.trim());
     setBusy(true);
+    // With no band either, logging is refused anyway.
+    const noFreq = sticky.band !== "" && !sticky.freq.trim();
+    if (noFreq && !noFreqAccepted) {
+      const yes = await ask(`Log ${call} on ${sticky.band} ${sticky.mode} with no frequency?`, {
+        title: "No frequency",
+        kind: "warning",
+        okLabel: "Log it",
+        cancelLabel: "Go back",
+      }).catch((e) => {
+        setError(String(e));
+        return false;
+      });
+      if (!yes) {
+        setBusy(false);
+        freqRef.current?.focus();
+        return;
+      }
+    }
     const ok = await onLog({
       station_call: stationCall,
       call,
@@ -132,7 +176,10 @@ export default function EntryBar({
       comment: blank(comment),
     });
     setBusy(false);
-    if (ok) clear();
+    if (ok) {
+      if (noFreq) noFreqAccepted = true;
+      clear();
+    }
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
@@ -158,7 +205,7 @@ export default function EntryBar({
   const shownTime = manualTime ? time : utcTime(started ?? now);
 
   return (
-    <div onKeyDown={onKeyDown} className="flex flex-col gap-1 rounded border border-slate-200 bg-white p-2">
+    <div onKeyDown={onKeyDown} className="flex flex-col gap-1 rounded border border-slate-200 bg-panel p-2">
       <div className="flex flex-wrap items-end gap-2">
         {field(
           "Call",
@@ -175,8 +222,8 @@ export default function EntryBar({
         )}
         {field("Sent", <input className={box} value={sent} onFocus={select} onChange={(e) => setSent(e.target.value)} />, "w-16")}
         {field("Rcvd", <input className={box} value={rcvd} onFocus={select} onChange={(e) => setRcvd(e.target.value)} />, "w-16")}
-        {field("Name", <input className={box} value={name} onChange={(e) => setName(e.target.value)} />, "w-36")}
-        {field("Grid", <input className={box} value={grid} onChange={(e) => setGrid(e.target.value.toUpperCase())} />, "w-20")}
+        {field("Name", <input className={box} value={name} placeholder={looked?.values.name} onChange={(e) => setName(e.target.value)} />, "w-36")}
+        {field("Grid", <input className={box} value={grid} placeholder={looked?.values.grid} onChange={(e) => setGrid(e.target.value.toUpperCase())} />, "w-20")}
         {field("Comment", <input className={box} value={comment} onChange={(e) => setComment(e.target.value)} />, "min-w-40 flex-1")}
         {field(
           "Band",
@@ -192,7 +239,7 @@ export default function EntryBar({
         )}
         {field(
           "MHz",
-          <input className={box} value={sticky.freq} placeholder="optional" onFocus={select} onChange={(e) => setSticky({ ...sticky, freq: e.target.value })} />,
+          <input ref={freqRef} className={box} value={sticky.freq} placeholder="none" onFocus={select} onChange={(e) => setSticky({ ...sticky, freq: e.target.value })} />,
           "w-24",
         )}
         {field(
@@ -233,8 +280,19 @@ export default function EntryBar({
           "w-24",
         )}
       </div>
+      <div
+        role="status"
+        className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-sm font-medium text-slate-800"
+      >
+        ⚠ {noRadioLine(sticky.band, sticky.freq, sticky.mode)}
+      </div>
       <div className="flex items-center gap-3 text-xs text-slate-500">
-        <span>Enter logs · Esc clears · Tab moves on</span>
+        <span className="shrink-0">Enter logs · Esc clears · Tab moves on</span>
+        {looked && (
+          <span className="truncate text-sm text-slate-800" aria-live="polite">
+            {lookupLine(looked)}
+          </span>
+        )}
         <label className="ml-auto flex items-center gap-1">
           Station
           <input

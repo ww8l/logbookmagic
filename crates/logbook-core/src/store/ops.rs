@@ -565,11 +565,24 @@ impl Log {
 
     /// Every live QSO, oldest first, for export and lists.
     pub async fn all_qsos(&self) -> Result<Vec<Qso>> {
+        self.qsos_between(None, None).await
+    }
+
+    /// Live QSOs that started from `from_utc` up to but not including
+    /// `to_utc` (Unix seconds), oldest first. A missing end is open.
+    pub async fn qsos_between(
+        &self,
+        from_utc: Option<i64>,
+        to_utc: Option<i64>,
+    ) -> Result<Vec<Qso>> {
         let rows = sqlx::query(
             "SELECT * FROM qso
              WHERE deleted = 0 AND id NOT IN (SELECT old_id FROM qso_alias)
+             AND (?1 IS NULL OR start_utc >= ?1) AND (?2 IS NULL OR start_utc < ?2)
              ORDER BY start_utc, id",
         )
+        .bind(from_utc)
+        .bind(to_utc)
         .fetch_all(&self.pool)
         .await?;
         let mut extras: HashMap<i64, Vec<(String, String)>> = HashMap::new();
@@ -588,6 +601,19 @@ impl Log {
                 qso_from_row(row, extras.remove(&n).unwrap_or_default())
             })
             .collect()
+    }
+
+    /// How many QSOs [`Self::qsos_between`] would return.
+    pub async fn count_between(&self, from_utc: Option<i64>, to_utc: Option<i64>) -> Result<i64> {
+        Ok(sqlx::query_scalar(
+            "SELECT COUNT(*) FROM qso
+             WHERE deleted = 0 AND id NOT IN (SELECT old_id FROM qso_alias)
+             AND (?1 IS NULL OR start_utc >= ?1) AND (?2 IS NULL OR start_utc < ?2)",
+        )
+        .bind(from_utc)
+        .bind(to_utc)
+        .fetch_one(&self.pool)
+        .await?)
     }
 
     /// How many live QSOs the log holds.

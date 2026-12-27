@@ -255,9 +255,25 @@ async fn keep_all_reviews(state: tauri::State<'_, AppState>) -> CmdResult<usize>
 }
 
 #[tauri::command]
-async fn export_log(state: tauri::State<'_, AppState>, path: String) -> CmdResult<i64> {
-    let text = export::export_log(&state.log).await.map_err(err)?;
-    let count = state.log.qso_count().await.map_err(err)?;
+async fn export_count(
+    state: tauri::State<'_, AppState>,
+    from_utc: Option<i64>,
+    to_utc: Option<i64>,
+) -> CmdResult<i64> {
+    state.log.count_between(from_utc, to_utc).await.map_err(err)
+}
+
+/// Writes the log, or the part of it between two times, to `path`.
+#[tauri::command]
+async fn export_log(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    from_utc: Option<i64>,
+    to_utc: Option<i64>,
+) -> CmdResult<usize> {
+    let (text, count) = export::export_between(&state.log, from_utc, to_utc)
+        .await
+        .map_err(err)?;
     // Write beside the target first, then move into place, so a failed
     // write never leaves half a file.
     let tmp = format!("{path}.part");
@@ -692,6 +708,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // So a development build can't be mistaken for the installed app.
+            if cfg!(debug_assertions) {
+                for window in app.webview_windows().values() {
+                    window.set_title("WW8L Logbook Magic (DEV)")?;
+                }
+            }
             let path = log_path(app.handle())?;
             let (log, session_id) = tauri::async_runtime::block_on(async {
                 let log = Log::open(&path).await?;
@@ -734,12 +756,14 @@ pub fn run() {
             add_watch_folder,
             set_watch_folder,
             remove_watch_folder,
+            export_count,
             export_log,
             lossless_check,
             lookups::lookup_status,
             lookups::lookup_sign_in,
             lookups::lookup_sign_out,
             lookups::queue_lookups,
+            lookups::lookup_typed,
         ])
         .run(tauri::generate_context!())
         .expect("error while running WW8L Logbook Magic");

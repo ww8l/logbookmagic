@@ -30,7 +30,7 @@ export default function FilterBar({
 }) {
   const set = (k: keyof FilterState) => (v: string) => onChange({ ...value, [k]: v });
   const active = Object.values(value).some((v) => v !== "");
-  const input = "rounded border border-slate-300 bg-white px-2 py-1 text-sm";
+  const input = "rounded border border-slate-300 bg-panel px-2 py-1 text-sm";
   return (
     <div className="flex flex-wrap items-center gap-2">
       <input

@@ -215,7 +215,10 @@ fn station(get: impl Fn(&str) -> Option<String>) -> Station {
     let dxcc = get("dxcc");
     // The address can be in another country than the call, such as a mailing
     // address or a QSL manager. Then it says nothing about the station.
-    let address_abroad = matches!((&dxcc, get("ccode")), (Some(d), Some(c)) if *d != c);
+    // The two codes can differ for one country (the United States is 291 as
+    // `dxcc` but 271 as `ccode`), so the names count too.
+    let address_abroad = matches!((&dxcc, get("ccode")), (Some(d), Some(c)) if *d != c)
+        && get("land") != get("country");
     let mut s = Station {
         name: (!name.is_empty()).then_some(name),
         country: get("land"),
@@ -291,6 +294,18 @@ mod tests {
         );
         assert_eq!(s.country.as_deref(), Some("Germany"));
         assert_eq!((s.state, s.grid), (None, None));
+    }
+
+    #[test]
+    fn the_same_country_under_two_codes_is_still_home() {
+        let s = answer(
+            "<dxcc>291</dxcc><ccode>271</ccode><land>United States</land><state>OH</state>
+             <country>United States</country><grid>EN80ab</grid><geoloc>user</geoloc>
+             <cqzone>4</cqzone>",
+        );
+        assert_eq!(s.state.as_deref(), Some("OH"));
+        assert_eq!(s.grid.as_deref(), Some("EN80ab"));
+        assert_eq!(s.cq_zone.as_deref(), Some("4"));
     }
 
     #[test]

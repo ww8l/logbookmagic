@@ -56,6 +56,8 @@ pub enum LookupError {
     Login(String),
     /// The service refuses this user, for at least a day.
     Refused(String),
+    /// The saved password has to be read first.
+    Locked,
     /// Something else went wrong with this one lookup.
     Service(String),
 }
@@ -66,6 +68,7 @@ impl fmt::Display for LookupError {
             LookupError::Offline(m) => write!(f, "Can't reach QRZ: {m}"),
             LookupError::Login(m) => write!(f, "QRZ didn't accept the sign-in: {m}"),
             LookupError::Refused(m) => write!(f, "QRZ is refusing this account: {m}"),
+            LookupError::Locked => write!(f, "The saved QRZ password is needed"),
             LookupError::Service(m) => write!(f, "QRZ: {m}"),
         }
     }
@@ -100,6 +103,15 @@ pub fn lookup_call(call: &str) -> Option<String> {
         .filter(|p| is_call(p) && p.len() == base.len())
         .count();
     (is_call(&base) && same_length == 1).then_some(base)
+}
+
+/// The call to look up while a contact is still being typed: `None` until it
+/// ends like a whole call, with a letter after the digit.
+pub fn typed_call(text: &str) -> Option<String> {
+    let call = lookup_call(text)?;
+    let whole = call.ends_with(|c: char| c.is_ascii_alphabetic())
+        && call[1..].contains(|c: char| c.is_ascii_digit());
+    whole.then_some(call)
 }
 
 fn place(call: &str) -> Place {
@@ -201,6 +213,16 @@ mod tests {
         assert_eq!(lookup_call("TEST"), None);
         assert_eq!(lookup_call("K9ZZZ?s=1"), None);
         assert_eq!(lookup_call(""), None);
+    }
+
+    #[test]
+    fn half_typed_calls_wait() {
+        for t in ["", "W", "WQ", "WQ5", "DL/", "4X4"] {
+            assert_eq!(typed_call(t), None, "{t}");
+        }
+        assert_eq!(typed_call("wq5q").as_deref(), Some("WQ5Q"));
+        assert_eq!(typed_call("4X4AB").as_deref(), Some("4X4AB"));
+        assert_eq!(typed_call("W1AW/P").as_deref(), Some("W1AW"));
     }
 
     #[test]

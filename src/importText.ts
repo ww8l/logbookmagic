@@ -23,6 +23,14 @@ export function canImport(p: Preview, stationCall: string): boolean {
   return p.missing_station_call === 0 || stationCall.trim().length > 0;
 }
 
+/** Default name for a date-range export; a blank date leaves that end open. */
+export function rangeExportName(from: string, to: string): string {
+  const day = (d: string) => d.replaceAll("-", "");
+  if (from && from === to) return `logbookmagic-on-${day(from)}.adi`;
+  const parts = [from && `from-${day(from)}`, to && `to-${day(to)}`].filter(Boolean);
+  return `logbookmagic-${parts.join("-")}.adi`;
+}
+
 /** Default export file name, such as logbookmagic-20261221.adi. */
 export function exportName(now: Date): string {
   const y = now.getUTCFullYear();

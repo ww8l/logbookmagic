@@ -142,7 +142,18 @@ export interface LookupStatus {
   waiting: number;
 }
 
+/** What a lookup would fill in for the contact being typed. */
+export interface TypedLookup {
+  found: boolean;
+  values: Partial<
+    Record<"name" | "grid" | "state" | "county" | "country" | "cq_zone" | "itu_zone", string>
+  >;
+  error: string | null;
+}
+
 export const api = {
+  lookupTyped: (call: string, grid: string) =>
+    invoke<TypedLookup | null>("lookup_typed", { call, grid }),
   lookupStatus: () => invoke<LookupStatus>("lookup_status"),
   lookupSignIn: (username: string, password: string) =>
     invoke<void>("lookup_sign_in", { username, password }),
@@ -161,7 +172,10 @@ export const api = {
   listReviews: () => invoke<ReviewView[]>("list_reviews"),
   resolveReview: (id: number, merge: boolean) => invoke<void>("resolve_review", { id, merge }),
   keepAllReviews: () => invoke<number>("keep_all_reviews"),
-  exportLog: (path: string) => invoke<number>("export_log", { path }),
+  exportCount: (fromUtc: number | null, toUtc: number | null) =>
+    invoke<number>("export_count", { fromUtc, toUtc }),
+  exportLog: (path: string, fromUtc: number | null, toUtc: number | null) =>
+    invoke<number>("export_log", { path, fromUtc, toUtc }),
   losslessCheck: (path: string) => invoke<CheckResult>("lossless_check", { path }),
   queryLog: (filter: Filter) => invoke<RowTuple[]>("query_log", { filter }),
   bandsAndModes: () => invoke<[string[], string[]]>("bands_and_modes"),

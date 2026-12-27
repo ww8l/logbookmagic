@@ -405,3 +405,63 @@ async fn lookups_never_make_logging_fail() {
     }
     background.await.unwrap();
 }
+
+#[tokio::test]
+async fn a_lookup_while_typing_serves_the_contact_once_logged() {
+    let (q, log) = (FakeQrz::usual().await, Log::open_in_memory().await.unwrap());
+    let mut w = worker(&q);
+    let s = w.look_up(&log, "K9ZZZ").await.unwrap().unwrap().unwrap();
+    assert_eq!(s.unwrap().grid.as_deref(), Some("EN80ab"));
+    let asked = q.count();
+    let id = typed(&log, "K9ZZZ", |_| ()).await;
+    drain(&mut w, &log).await;
+    assert_eq!(value(&log, &id, "grid").await.as_deref(), Some("EN80ab"));
+    assert_eq!(q.count(), asked, "the first answer is used again");
+    assert_eq!(w.look_up(&log, "N0NE").await.unwrap(), Some(Ok(None)));
+}
+
+#[tokio::test]
+async fn typing_does_not_repeat_a_refused_sign_in() {
+    let q = FakeQrz::start(|_| session("<Error>Username/password incorrect</Error>")).await;
+    let log = Log::open_in_memory().await.unwrap();
+    let mut w = worker(&q);
+    for call in ["K9ZZZ", "W1AW"] {
+        let a = w.look_up(&log, call).await.unwrap().unwrap();
+        assert!(matches!(a, Err(LookupError::Login(_))));
+    }
+    typed(&log, "K9ZZZ", |_| ()).await;
+    let s = w.step(&log).await.unwrap();
+    assert!(matches!(s.error, Some(LookupError::Login(_))));
+    assert_eq!(s.wait, None);
+    assert_eq!(q.count(), 1);
+    w.sign_out();
+    assert_eq!(w.look_up(&log, "K9ZZZ").await.unwrap(), None);
+    assert_eq!(q.count(), 1, "nothing is sent when signed out");
+}
+
+#[tokio::test]
+async fn the_password_is_asked_for_only_when_qrz_is_needed() {
+    let (q, log) = (FakeQrz::usual().await, Log::open_in_memory().await.unwrap());
+    worker(&q).look_up(&log, "K9ZZZ").await.unwrap();
+    let asked = q.count();
+
+    let mut w = Worker::new(&q.url);
+    w.resume_locked();
+    assert_eq!(w.step(&log).await.unwrap().error, None, "nothing to do");
+    assert!(matches!(
+        w.look_up(&log, "K9ZZZ").await.unwrap(),
+        Some(Ok(Some(_)))
+    ));
+    let known = typed(&log, "K9ZZZ", |_| ()).await;
+    drain(&mut w, &log).await;
+    assert_eq!(value(&log, &known, "grid").await.as_deref(), Some("EN80ab"));
+    assert_eq!(q.count(), asked, "the cache was enough");
+
+    let new = typed(&log, "W1AW", |_| ()).await;
+    let s = w.step(&log).await.unwrap();
+    assert_eq!(s.error, Some(LookupError::Locked));
+    assert_eq!(log.lookups_waiting().await.unwrap(), 1, "still queued");
+    w.resume(creds());
+    drain(&mut w, &log).await;
+    assert_eq!(value(&log, &new, "grid").await.as_deref(), Some("FN31pr"));
+}

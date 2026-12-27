@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, type LogSummary, type WatchNews } from "./api";
-import { APP_NAME } from "./appInfo";
+import { APP_NAME, devLabel } from "./appInfo";
 import LogScreen from "./log/LogScreen";
 import ExportScreen from "./screens/ExportScreen";
 import FoldersScreen from "./screens/FoldersScreen";
 import ImportScreen from "./screens/ImportScreen";
 import ReviewScreen from "./screens/ReviewScreen";
 import ServicesScreen from "./screens/ServicesScreen";
+import { chooseTheme, parseTheme, savedTheme, THEMES } from "./theme";
 
 type Tab = "log" | "import" | "folders" | "review" | "export" | "services";
 
@@ -22,6 +23,7 @@ function newsText(n: WatchNews): string | null {
 export default function App() {
   const [tab, setTab] = useState<Tab>("log");
   const [summary, setSummary] = useState<LogSummary | null>(null);
+  const [theme, setTheme] = useState(savedTheme);
   const [version, setVersion] = useState<string | null>(null);
   // Goes up whenever a watched folder brings something in.
   const [outside, setOutside] = useState(0);
@@ -71,8 +73,20 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col bg-slate-50 text-slate-800">
-      <header className="flex items-center gap-6 border-b border-slate-200 bg-white px-4">
+      <header
+        className={`flex items-center gap-6 border-b px-4 ${
+          import.meta.env.DEV ? "border-amber-400 bg-amber-100" : "border-slate-200 bg-panel"
+        }`}
+      >
         <h1 className="py-2 font-semibold">{APP_NAME}</h1>
+        {import.meta.env.DEV && (
+          <span
+            className="shrink-0 rounded bg-amber-500 px-2 py-0.5 text-xs font-semibold text-black"
+            title={summary?.path}
+          >
+            {devLabel(summary?.path)}
+          </span>
+        )}
         <nav className="flex gap-1">
           {tabs.map(([id, label]) => (
             <button
@@ -97,7 +111,24 @@ export default function App() {
             {news.text}
           </span>
         )}
-        <span className={`${news ? "" : "ml-auto"} shrink-0 text-xs text-slate-400`}>
+        <select
+          className={`${news ? "" : "ml-auto"} shrink-0 rounded border border-slate-300 bg-panel px-1 py-0.5 text-xs text-slate-600`}
+          value={theme}
+          onChange={(e) => {
+            const t = parseTheme(e.target.value);
+            chooseTheme(t);
+            setTheme(t);
+          }}
+          aria-label="Theme"
+          title="Light or dark screens. System follows this computer's setting."
+        >
+          {THEMES.map(([t, label]) => (
+            <option key={t} value={t}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <span className="shrink-0 text-xs text-slate-400">
           {version && `v${version}`}
         </span>
       </header>

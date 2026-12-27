@@ -1,4 +1,4 @@
-//! Full-log ADIF export.
+//! ADIF export, of the whole log or a range of dates.
 
 use crate::adif::{format_freq_mhz, write_header, write_record, Field};
 use crate::import::convert::{split_unix, ID_FIELD};
@@ -82,11 +82,22 @@ pub fn qso_to_fields(q: &Qso) -> Vec<Field> {
 
 /// Writes the whole log (not deleted QSOs) as ADIF text.
 pub async fn export_log(log: &Log) -> Result<String> {
-    let qsos = log.all_qsos().await?;
+    Ok(export_between(log, None, None).await?.0)
+}
+
+/// Writes the QSOs that started from `from_utc` up to but not including
+/// `to_utc` (Unix seconds) as ADIF text, with how many there are. A missing
+/// end is open.
+pub async fn export_between(
+    log: &Log,
+    from_utc: Option<i64>,
+    to_utc: Option<i64>,
+) -> Result<(String, usize)> {
+    let qsos = log.qsos_between(from_utc, to_utc).await?;
     let mut out = String::with_capacity(qsos.len() * 300 + 200);
     write_header(&mut out, &[], crate::version());
     for q in &qsos {
         write_record(&mut out, &qso_to_fields(q));
     }
-    Ok(out)
+    Ok((out, qsos.len()))
 }

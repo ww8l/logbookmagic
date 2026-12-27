@@ -74,7 +74,7 @@ export default function LogTable({
       tabIndex={0}
       onKeyDown={onKeyDown}
       aria-label="Log"
-      className="min-h-0 min-w-0 flex-1 overflow-auto rounded border border-slate-200 bg-white text-sm outline-none focus:ring-2 focus:ring-blue-300"
+      className="min-h-0 min-w-0 flex-1 overflow-auto rounded border border-slate-200 bg-panel text-sm outline-none focus:ring-2 focus:ring-blue-300"
     >
       <div style={{ minWidth: MIN_WIDTH }}>
         <div

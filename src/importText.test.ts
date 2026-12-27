@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canImport, exportName, fileName, qsos, serviceLine } from "./importText";
+import { canImport, exportName, fileName, qsos, rangeExportName, serviceLine } from "./importText";
 import type { Preview } from "./api";
 
 const preview = (missing: number): Preview => ({
@@ -43,5 +43,13 @@ describe("import screen text", () => {
 
   it("names exports by UTC date", () => {
     expect(exportName(new Date(Date.UTC(2027, 0, 1, 3)))).toBe("logbookmagic-20270101.adi");
+  });
+
+  it("names date-range exports by their dates", () => {
+    const name = rangeExportName;
+    expect(name("2026-12-01", "2026-12-24")).toBe("logbookmagic-from-20261201-to-20261224.adi");
+    expect(name("2026-12-01", "2026-12-01")).toBe("logbookmagic-on-20261201.adi");
+    expect(name("2026-12-01", "")).toBe("logbookmagic-from-20261201.adi");
+    expect(name("", "2026-12-24")).toBe("logbookmagic-to-20261224.adi");
   });
 });

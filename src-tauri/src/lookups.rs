@@ -3,8 +3,10 @@
 
 use crate::{err, AppState, CmdResult};
 use logbook_core::lookup::qrz::{self, Account, Credentials};
-use logbook_core::lookup::Worker;
+use logbook_core::lookup::{self, LookupError, Worker};
 use serde::Serialize;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
@@ -26,6 +28,8 @@ pub struct Lookups {
     shown: Mutex<Shown>,
     /// The sign-in changed.
     wake: tokio::sync::Notify,
+    /// Counts lookups for the entry line, so only the latest one is sent.
+    typed: AtomicU64,
 }
 
 fn service_url() -> String {
@@ -44,6 +48,7 @@ impl Lookups {
             worker: tokio::sync::Mutex::new(Worker::new(&service_url())),
             shown: Mutex::default(),
             wake: tokio::sync::Notify::new(),
+            typed: AtomicU64::new(0),
         }
     }
 
@@ -73,23 +78,32 @@ async fn saved_username(state: &AppState) -> CmdResult<Option<String>> {
     Ok(name.filter(|n| !n.is_empty()))
 }
 
-pub async fn run(app: tauri::AppHandle) {
-    let state = app.state::<AppState>();
-    let l = &state.lookups;
-    if let Ok(Some(username)) = saved_username(&state).await {
-        match keychain(username.clone(), |e| e.get_password()).await {
-            Ok(password) => l
-                .worker
-                .lock()
-                .await
-                .resume(Credentials { username, password }),
-            Err(e) => l.show(
-                &Account::default(),
+/// Reads the saved password, once a lookup needs it. The system may ask the
+/// user first, so if they say no they aren't asked again until they sign in.
+async fn unlock(state: &AppState, w: &mut Worker) {
+    let Ok(Some(username)) = saved_username(state).await else {
+        w.sign_out();
+        return;
+    };
+    match keychain(username.clone(), |e| e.get_password()).await {
+        Ok(password) => w.resume(Credentials { username, password }),
+        Err(e) => {
+            w.sign_out();
+            state.lookups.show(
+                w.account(),
                 Some(format!(
                     "Can't read the saved password ({e}). Sign in again."
                 )),
-            ),
+            );
         }
+    }
+}
+
+pub async fn run(app: tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let l = &state.lookups;
+    if let Ok(Some(_)) = saved_username(&state).await {
+        l.worker.lock().await.resume_locked();
     }
 
     let mut unseen = false;
@@ -98,6 +112,10 @@ pub async fn run(app: tauri::AppHandle) {
         let wait = {
             let mut w = l.worker.lock().await;
             match w.step(&state.log).await {
+                Ok(s) if s.error == Some(LookupError::Locked) => {
+                    unlock(&state, &mut w).await;
+                    Some(Duration::ZERO)
+                }
                 Ok(s) => {
                     unseen |= s.filled > 0;
                     // Signed out, whatever is shown stays.
@@ -218,4 +236,65 @@ pub async fn queue_lookups(state: tauri::State<'_, AppState>, ids: Vec<String>) 
         .queue_lookups(&ids, ids.len() > 1)
         .await
         .map_err(err)
+}
+
+/// What a lookup would fill in for the contact being typed.
+#[derive(Serialize)]
+pub struct TypedLookup {
+    /// False if QRZ has no such call.
+    found: bool,
+    values: BTreeMap<&'static str, String>,
+    error: Option<String>,
+}
+
+/// Looks up the call on the entry line. `None` if there is nothing to show:
+/// signed out, the call is unfinished, or a later one has been typed.
+#[tauri::command]
+pub async fn lookup_typed(
+    state: tauri::State<'_, AppState>,
+    call: String,
+    grid: String,
+) -> CmdResult<Option<TypedLookup>> {
+    let l = &state.lookups;
+    let mine = l.typed.fetch_add(1, Ordering::SeqCst) + 1;
+    let Some(target) = lookup::typed_call(&call) else {
+        return Ok(None);
+    };
+    let answer = {
+        let mut w = l.worker.lock().await;
+        if l.typed.load(Ordering::SeqCst) != mine {
+            return Ok(None);
+        }
+        let mut answer = w.look_up(&state.log, &target).await.map_err(err)?;
+        if answer == Some(Err(LookupError::Locked)) {
+            unlock(&state, &mut w).await;
+            answer = w.look_up(&state.log, &target).await.map_err(err)?;
+        }
+        if let Some(Err(e)) = &answer {
+            l.show(w.account(), Some(e.to_string()));
+        } else if w.account().lookups_today.is_some() {
+            l.show(w.account(), None);
+        }
+        answer
+    };
+    Ok(answer.map(|a| match a {
+        Ok(Some(s)) => {
+            let logged = BTreeMap::from([("call".into(), call), ("grid".into(), grid)]);
+            TypedLookup {
+                found: true,
+                values: lookup::values_for(&logged, &s).into_iter().collect(),
+                error: None,
+            }
+        }
+        Ok(None) => TypedLookup {
+            found: false,
+            values: BTreeMap::new(),
+            error: None,
+        },
+        Err(e) => TypedLookup {
+            found: false,
+            values: BTreeMap::new(),
+            error: Some(e.to_string()),
+        },
+    }))
 }

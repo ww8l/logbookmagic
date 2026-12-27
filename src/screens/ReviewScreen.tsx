@@ -86,7 +86,7 @@ export default function ReviewScreen({ onChanged }: { onChanged: () => void }) {
         const a = r.imported?.fields ?? {};
         const b = r.other?.fields ?? {};
         return (
-          <section key={r.id} className="rounded border border-slate-200 bg-white p-3">
+          <section key={r.id} className="rounded border border-slate-200 bg-panel p-3">
             <p className="mb-2 text-sm">
               <span className="font-semibold">{r.reason}</span>
               {r.seconds_apart != null &&

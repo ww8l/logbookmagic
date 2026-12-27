@@ -153,7 +153,7 @@ export default function Editor({
     .sort();
 
   return (
-    <aside className="flex w-96 shrink-0 flex-col gap-2 overflow-auto rounded border border-slate-200 bg-white p-3 text-sm">
+    <aside className="flex w-96 shrink-0 flex-col gap-2 overflow-auto rounded border border-slate-200 bg-panel p-3 text-sm">
       <div className="flex items-center gap-2">
         <h2 className="font-mono text-base font-semibold">{f.call ?? "(no call)"}</h2>
         {d.deleted && <span className="rounded bg-red-100 px-1.5 text-xs text-red-800">deleted</span>}

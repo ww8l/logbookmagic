@@ -2,7 +2,7 @@
 //! the lossless check.
 
 use logbook_core::adif::{self, synthetic::synthetic_log};
-use logbook_core::export::export_log;
+use logbook_core::export::{export_between, export_log};
 use logbook_core::import::{self, Action, ImportOptions};
 use logbook_core::lossless;
 use logbook_core::store::{Log, ReviewAction, Service, UploadStatus};
@@ -464,6 +464,60 @@ async fn export_carries_the_id_and_comes_back_as_the_same_qsos() {
         .await
         .unwrap();
     assert_eq!((r.added, r.merged), (0, 0));
+}
+
+#[tokio::test]
+async fn export_can_be_limited_to_a_range_of_dates() {
+    let log = Log::open_in_memory().await.unwrap();
+    // The first and last second of 2026-12-20, and the days either side.
+    let on = |call: &str, date: &str, time: &str| {
+        rec(call, time, "20m", "CW", "<APP_TEST_KEEP:1>x ").replace("20261220", date)
+    };
+    let text = format!(
+        "x<EOH>\n{}{}{}{}{}",
+        on("K1AAA", "20261219", "235959"),
+        on("K2BBB", "20261220", "000000"),
+        on("K3CCC", "20261220", "235959"),
+        on("K4DDD", "20261221", "000000"),
+        on("K5EEE", "20261220", "120000"),
+    );
+    import::import(&log, text.as_bytes(), &opts(false))
+        .await
+        .unwrap();
+    let gone = log
+        .all_qsos()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|q| q.get("call") == Some("K5EEE"))
+        .unwrap();
+    log.delete_qso(&gone.id).await.unwrap();
+
+    let day = 1_797_724_800; // 2026-12-20 00:00 UTC
+    let next = day + 86_400;
+    for (from, to, want) in [
+        (Some(day), Some(next), vec!["K2BBB", "K3CCC"]),
+        (Some(day), None, vec!["K2BBB", "K3CCC", "K4DDD"]),
+        (None, Some(next), vec!["K1AAA", "K2BBB", "K3CCC"]),
+        (None, None, vec!["K1AAA", "K2BBB", "K3CCC", "K4DDD"]),
+        (Some(next + 1), None, vec![]),
+    ] {
+        let (out, n) = export_between(&log, from, to).await.unwrap();
+        let back = adif::parse(out.as_bytes());
+        let calls: Vec<_> = back
+            .records
+            .iter()
+            .map(|r| r.get("CALL").unwrap())
+            .collect();
+        assert_eq!(calls, want);
+        assert_eq!(n, want.len());
+        assert_eq!(log.count_between(from, to).await.unwrap(), n as i64);
+        // Extra fields come along, as in a full export.
+        assert!(back
+            .records
+            .iter()
+            .all(|r| r.get("APP_TEST_KEEP").is_some()));
+    }
 }
 
 #[tokio::test]

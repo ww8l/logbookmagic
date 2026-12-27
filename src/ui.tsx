@@ -13,8 +13,8 @@ export function Button({
 }) {
   const look =
     kind === "primary"
-      ? "bg-blue-700 text-white hover:bg-blue-800 disabled:bg-slate-300"
-      : "border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 disabled:text-slate-400";
+      ? "bg-button text-white hover:bg-button-hover disabled:bg-slate-300"
+      : "border border-slate-300 bg-panel text-slate-800 hover:bg-slate-100 disabled:text-slate-400";
   return (
     <button
       type="button"

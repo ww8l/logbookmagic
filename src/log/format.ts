@@ -1,3 +1,5 @@
+import type { TypedLookup } from "../api";
+
 /** One log table row, as the app sends it (an array, to keep it small). */
 export type RowTuple = [
   id: string,
@@ -88,6 +90,29 @@ export function parseUtc(date: string, time: string): number | null {
 /** Start of a UTC day typed as "2026-12-25", as a Unix time. */
 export function dayStart(date: string): number | null {
   return parseUtc(date, "0000");
+}
+
+/** Two UTC dates, both included, as a start and an exclusive end. Blank is open. */
+export function dateRange(from: string, to: string): [number | null, number | null] {
+  const end = to ? dayStart(to) : null;
+  return [from ? dayStart(from) : null, end == null ? null : end + 86_400];
+}
+
+/** What QRZ said about the call being typed, in one line. */
+export function lookupLine(r: TypedLookup): string {
+  if (r.error) return r.error;
+  if (!r.found) return "Not on QRZ";
+  const v = r.values;
+  const place = v.county?.includes(",") ? `${v.county.split(",")[1]} County` : v.county;
+  return `QRZ: ${[v.name, v.grid, place, v.state, v.country].filter(Boolean).join(" · ")}`;
+}
+
+/** What will be logged when no radio is there to supply it. */
+export function noRadioLine(band: string, freq: string, mode: string): string {
+  const f = freq.trim();
+  const where = [band, f && `${f} MHz`].filter(Boolean).join(" ");
+  if (!where) return "No radio connected. Choose a band or type a frequency.";
+  return `No radio connected. Logging as ${where} ${mode}${f ? "" : ", no frequency"}`;
 }
 
 /** The usual report for a mode, offered as a default. */

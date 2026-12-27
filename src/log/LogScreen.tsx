@@ -7,7 +7,7 @@ import EarlierPanel from "./EarlierPanel";
 import Editor from "./Editor";
 import EntryBar from "./EntryBar";
 import FilterBar, { EMPTY_FILTER, type FilterState } from "./FilterBar";
-import { dayStart, type RowTuple } from "./format";
+import { dateRange, type RowTuple } from "./format";
 import LogTable from "./LogTable";
 
 interface UndoItem {
@@ -16,13 +16,13 @@ interface UndoItem {
 }
 
 function toFilter(f: FilterState): Filter {
-  const to = f.to ? dayStart(f.to) : null;
+  const [from_utc, to_utc] = dateRange(f.from, f.to);
   return {
     text: f.text.trim() || null,
     band: f.band || null,
     mode: f.mode || null,
-    from_utc: f.from ? dayStart(f.from) : null,
-    to_utc: to == null ? null : to + 86_400,
+    from_utc,
+    to_utc,
   };
 }
 

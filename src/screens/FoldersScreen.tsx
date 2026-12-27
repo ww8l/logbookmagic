@@ -36,7 +36,7 @@ function FolderCard({
   };
 
   return (
-    <section className="rounded border border-slate-200 bg-white p-3">
+    <section className="rounded border border-slate-200 bg-panel p-3">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium" title={f.path}>
@@ -148,7 +148,7 @@ export default function FoldersScreen({ outside }: { outside: number }) {
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
-      <section className="rounded border border-slate-200 bg-white p-3">
+      <section className="rounded border border-slate-200 bg-panel p-3">
         <h2 className="font-semibold">Watched folders</h2>
         <p className="mt-1 text-sm text-slate-600">
           ADIF files in a watched folder are imported when they appear, and again whenever they

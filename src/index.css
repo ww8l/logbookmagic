@@ -1,5 +1,64 @@
 @import "tailwindcss";
 
+@theme {
+  --color-panel: #fff;
+  --color-button: var(--color-blue-700);
+  --color-button-hover: var(--color-blue-800);
+}
+
+html {
+  color-scheme: light;
+  background: var(--color-slate-50);
+}
+
+/* Dark mode swaps the palette, so screens need no dark: classes. Low numbers
+   are backgrounds and high numbers are text, as in light mode. */
+html[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-panel: #172033;
+  --color-button: #1d4ed8;
+  --color-button-hover: #2563eb;
+
+  --color-slate-50: #0f172a;
+  --color-slate-100: #24304a;
+  --color-slate-200: #2f3d57;
+  --color-slate-300: #475569;
+  --color-slate-400: #8593a9;
+  --color-slate-500: #9aa8bc;
+  --color-slate-600: #b6c2d2;
+  --color-slate-700: #cbd5e1;
+  --color-slate-800: #e2e8f0;
+  --color-slate-900: #f8fafc;
+
+  --color-blue-50: #1d2b49;
+  --color-blue-100: #1e3a6e;
+  --color-blue-300: #3b82f6;
+  --color-blue-400: #60a5fa;
+  --color-blue-700: #7db4fc;
+  --color-blue-800: #a5cbfd;
+
+  --color-amber-50: #33270f;
+  --color-amber-100: #42310e;
+  --color-amber-200: #6b4d12;
+  --color-amber-300: #85601a;
+  --color-amber-400: #a8791c;
+  --color-amber-700: #fbbf24;
+
+  --color-green-50: #10291f;
+  --color-green-200: #1f5138;
+  --color-green-300: #27694a;
+  --color-green-800: #86efac;
+  --color-green-900: #bbf7d0;
+
+  --color-red-50: #351920;
+  --color-red-100: #51212b;
+  --color-red-300: #8a3440;
+  --color-red-700: #fca5a5;
+  --color-red-800: #fecaca;
+  --color-red-900: #fecaca;
+}
+
 html,
 body,
 #root {

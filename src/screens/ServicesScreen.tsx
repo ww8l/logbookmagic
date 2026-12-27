@@ -44,7 +44,7 @@ export default function ServicesScreen() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
-      <section className="rounded border border-slate-200 bg-white p-3">
+      <section className="rounded border border-slate-200 bg-panel p-3">
         <h2 className="font-semibold">QRZ lookups</h2>
         <p className="mt-1 text-sm text-slate-600">
           Fills in name, grid, state, county, country and zones where they are blank. Contacts you
@@ -115,7 +115,7 @@ export default function ServicesScreen() {
             <button
               type="submit"
               disabled={busy || !username.trim() || !password}
-              className="rounded bg-blue-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+              className="rounded bg-button px-3 py-1.5 text-sm font-medium text-white hover:bg-button-hover disabled:cursor-not-allowed disabled:bg-slate-300"
             >
               {busy ? "Signing in…" : "Sign in"}
             </button>
